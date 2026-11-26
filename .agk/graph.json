@@ -19,7 +19,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print). Default behavior: normalizes address, derives password, copies directly to clipboard, clears terminal output; zero files touched when stateless; applies bound ruleset, rot_salt, and expiry check when stateful. -p/--print prints to stdout; -i/--info decrypts and displays stored site metadata (bound ruleset, expiry status, notes, recovery codes, live TOTP). Bare vp launches Charmbracelet huh prompt for target address or site/ruleset management; any subcommand missing required args falls back to huh forms. Subcommands use verb-noun layout: create/get/list/update/delete ruleset (ls, rm); create/get/update/delete site (rm); export/import. No list sites command exists because plaintext domains are never stored. Master password is optional positional arg with hidden prompt or stdin pipe fallback.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/prompts.go (Charmbracelet huh v0.8.0 + spf13/pflag). Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print, --store). Bare vp launches huh action menu; any subcommand missing required args falls back to huh forms; piped stdin reads master password cleanly in non-TTY environments. Clipboard copy via zero-CGo internal/clipboard (Win32 user32.dll on Windows; pbcopy/wl-copy/xclip/xsel on Unix). Subcommands: create/get/list(ls)/update/delete(rm) ruleset(s) and site, export, import; list sites returns clear privacy error.",
       "keywords": [
         "cli",
         "clipboard",
@@ -33,10 +33,12 @@
       ],
       "refs": [
         "README.md",
+        "cmd/vp/main.go",
         "docs/commands.md",
-        "docs/getting-started.md"
+        "internal/cli/app.go",
+        "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-26T16:58:19Z"
+      "updated_at": "2026-11-26T19:52:20Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -127,7 +129,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Self-contained format doubles as store and export: plaintext header (schema_version, global_salt, argon2 params) + shuffled uniform rows + named rulesets. `vp export` with no args exports full store; with address args exports matching rows padded with fresh chaff; `--rulesets-only` exports only unbound ruleset profiles; `-o/--out` writes file (defaults to stdout). `vp import \u003cfile\u003e` merges blindly by lookup_id retaining newer rotated_at rows without decrypting domains; `--overwrite` forces incoming rows/rulesets to win conflicts.",
+      "body": "Implemented in internal/store and internal/cli/commands_transfer.go. VPDB v1 binary format doubles directly as store and export. ExportFull shuffles (and mutates chaff when unlocked); ExportSelective pulls matching lookup_id rows + referenced rulesets padded with \u003e=max(64, found*10) fresh chaff rows; ExportRulesetsOnly sets FlagRulesetsOnly with 0 rows (importable across any store regardless of global_salt). Import adopts incoming header/global_salt when initializing an empty local store, rejects blind row merge across differing global_salts (ErrDifferentGlobalSalt), otherwise merges by lookup_id retaining newer rotated_at (or incoming on --overwrite) and prompts via huh on ruleset conflicts.",
       "keywords": [
         "backup",
         "blind-merge",
@@ -138,10 +140,11 @@
         "sync"
       ],
       "refs": [
-        "docs/commands.md",
-        "docs/export-and-sync.md"
+        "docs/export-and-sync.md",
+        "internal/cli/commands_transfer.go",
+        "internal/store/store.go"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-26T19:52:19Z"
     },
     "project-overview": {
       "id": "project-overview",
@@ -237,7 +240,7 @@
     "storage-obfuscation": {
       "id": "storage-obfuscation",
       "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
-      "body": "Opt-in local store (SQLite via modernc.org/sqlite or flat binary) never stores plaintext domains or passwords. Uniform row schema: lookup_id (32B HMAC-SHA256(K_lookup, normalized_address)), rot_salt (16B), rotated_at (int64), ruleset (name string), nonce (24B), envelope (1,040B). Envelopes serialize optional expires_duration, notes, recovery_codes, and totp_secret (CBOR/JSON), prepend 2B big-endian uint16 length, pad with crypto/rand to 1,024B, and encrypt with XChaCha20-Poly1305 using K_row, nonce, and lookup_id as AAD (+16B Poly1305 tag = 1,040B). Anti-forensics: seed ~500 chaff rows on init with random lookup_id/rot_salt/nonce/envelope, jittered historical rotated_at timestamps, and plausible ruleset names; mutate 5-10% of chaff rows on every write/rotate/export to defeat snapshot diffs; overwrite deleted site rows with fresh chaff; shuffle row order on writes/exports.",
+      "body": "Implemented in internal/store (store.go). Self-contained flat binary VPDB v1 stored at ~/.voidpass/store.vpdb via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename) with zero SQLite freelist/WAL forensic leaks. 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds Rotated bool (so unrotated real rows still store random rot_salt indistinguishable from chaff while preserving stateless derivation!), Expires, Note, RecoveryCodes, TOTP, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows with jittered historical timestamps (past 2y) and plausible ruleset names; MutateChaff verifies non-real rows via Poly1305 OpenEnvelope before mutating 5-10% so real rows are never corrupted; DeleteSite replaces row in place with fresh chaff; CountRealRulesetRefs authenticates real referencing rows via Poly1305.",
       "keywords": [
         "aad",
         "anti-forensics",
@@ -253,9 +256,11 @@
         "totp"
       ],
       "refs": [
-        "docs/security-and-storage.md"
+        "docs/security-and-storage.md",
+        "internal/crypto/crypto.go",
+        "internal/store/store.go"
       ],
-      "updated_at": "2026-11-26T16:58:19Z"
+      "updated_at": "2026-11-26T19:52:19Z"
     }
   },
   "edges": [

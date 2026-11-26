@@ -29,6 +29,7 @@ Derives the password for `<address>`, copies it to the clipboard, and keeps term
 | `--expires <duration>` | `-e` | Set or update the password rotation interval (for example, `14d`, `6w`, `2mo`, `1y`). Covertly initializes site state if none exists without changing the derived password. |
 | `--info` | `-i` | Decrypt and display stored site metadata (bound ruleset, rotation/expiration status, notes, 2FA recovery codes, and live TOTP code if configured). |
 | `--print` | `-p` | Write the derived password to `stdout` instead of (or alongside) copying to the clipboard. |
+| `--store <path>` | | Override the local store file path (defaults to `~/.voidpass/store.vpdb`; also supports `VOIDPASS_STORE` and `VOIDPASS_HOME`). |
 
 ### Expiration Warnings
 

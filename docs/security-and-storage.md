@@ -10,6 +10,7 @@ VoidPass is built to minimize what an attacker can learn even if they obtain a c
 
 - **Derived passwords are never saved to disk**, not even in encrypted form.
 - **No machine-specific device key or pepper is used.** Any machine with your master password and your store (or export file) can unlock your state, and any machine with only your master password can recover stateless accounts with zero files.
+- **Default local store path:** When you opt in to local state, VoidPass writes a self-contained flat binary store to `~/.voidpass/store.vpdb` (for example, `C:\Users\<you>\.voidpass\store.vpdb` on Windows). You can override the path with `--store <path>`, `VOIDPASS_STORE`, or `VOIDPASS_HOME`.
 - On disk, VoidPass only stores **recipes and optional secondary data**: blind lookup IDs, rotation salts, timestamps, named ruleset bindings, and fixed-size encrypted envelopes holding optional expiration settings, notes, 2FA recovery codes, and TOTP seeds.
 
 ---
