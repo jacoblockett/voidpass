@@ -4,7 +4,7 @@
     "address-normalization": {
       "id": "address-normalization",
       "title": "Address Normalization Pipeline",
-      "body": "Every <address> passes through a deterministic 5-step normalizer before derivation or blind lookup: (1) trim whitespace and prepend https:// if :// missing; (2) lowercase hostname, strip :80/:443, strip leading www. only (preserve other subdomains like admin.); (3) strip query strings and fragments; (4) path.Clean and trim trailing slash so / becomes empty and /login/ becomes /login; (5) join host + path. Examples: https://www.github.com/ -> github.com; https://admin.github.com -> admin.github.com; https://www.github.com/login/?ref=nav -> github.com/login.",
+      "body": "Every \u003caddress\u003e passes through a deterministic 5-step normalizer before derivation or blind lookup: (1) trim whitespace and prepend https:// if :// missing; (2) lowercase hostname, strip :80/:443, strip leading www. only (preserve other subdomains like admin.); (3) strip query strings and fragments; (4) path.Clean and trim trailing slash so / becomes empty and /login/ becomes /login; (5) join host + path. Examples: https://www.github.com/ -\u003e github.com; https://admin.github.com -\u003e admin.github.com; https://www.github.com/login/?ref=nav -\u003e github.com/login.",
       "keywords": [
         "address",
         "domain",
@@ -18,13 +18,16 @@
     },
     "cli-architecture": {
       "id": "cli-architecture",
-      "title": "CLI Command & Interactive UX Architecture",
-      "body": "Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print). Bare `vp` launches a Charmbracelet `huh` interactive prompt for target address or site/ruleset management. Any subcommand missing required args falls back to `huh` forms. Subcommands use verb-noun layout: create/get/list/update/delete ruleset (aliases ls, rm); create/get/update/delete site (alias rm); export/import. No `list sites` command exists because plaintext domains are never stored. Master password falls back to masked prompt or stdin pipe.",
+      "title": "CLI Command \u0026 Interactive UX Architecture",
+      "body": "Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print). Default behavior: normalizes address, derives password, copies directly to clipboard, clears terminal output; zero files touched when stateless; applies bound ruleset, rot_salt, and expiry check when stateful. -p/--print prints to stdout; -i/--info decrypts and displays stored site metadata (bound ruleset, expiry status, notes, recovery codes, live TOTP). Bare vp launches Charmbracelet huh prompt for target address or site/ruleset management; any subcommand missing required args falls back to huh forms. Subcommands use verb-noun layout: create/get/list/update/delete ruleset (ls, rm); create/get/update/delete site (rm); export/import. No list sites command exists because plaintext domains are never stored. Master password is optional positional arg with hidden prompt or stdin pipe fallback.",
       "keywords": [
         "cli",
+        "clipboard",
         "commands",
         "huh",
+        "info",
         "interactive",
+        "stdout",
         "ux",
         "vp"
       ],
@@ -33,11 +36,11 @@
         "docs/commands.md",
         "docs/getting-started.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-26T16:58:19Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
-      "title": "Cryptographic Key Hierarchy & Stateless Salt Separation",
+      "title": "Cryptographic Key Hierarchy \u0026 Stateless Salt Separation",
       "body": "Uses Argon2id (golang.org/x/crypto/argon2), HKDF-SHA256 (golang.org/x/crypto/hkdf), HMAC-SHA256, and XChaCha20-Poly1305 (golang.org/x/crypto/chacha20poly1305). Stateless derivation salt is separated from store global_salt: K_derive uses a fixed public domain-separation salt (voidpass:v1) + normalized address + optional rot_salt so zero-file stateless recovery always matches local state and adding notes/expiry never alters derived passwords. Local store derives store_master_key = Argon2id(master_password, global_salt, memory, iterations, threads), then K_lookup = HKDF(store_master_key, 'voidpass:lookup'), K_vault = HKDF(store_master_key, 'voidpass:vault'), K_row = HMAC-SHA256(K_vault, lookup_id). Zero machine-specific device peppers.",
       "keywords": [
         "argon2id",
@@ -72,8 +75,8 @@
     },
     "imcrypt-lineage": {
       "id": "imcrypt-lineage",
-      "title": "Imcrypt Reference Lineage & Carryovers",
-      "body": "Imcrypt (archived Go/Wails app using image steganography) is read-only local reference in gitignored imcrypt/. Carried over: Ruleset constraint model (MinLength, MaxLength, Charset + 6 presets, SameCharMax/SCM, AtLeastConstraints/ALC, AtMostConstraints/AMC) and stars-and-bars feasibility solver (imcrypt/backend/generate/generate.go, database.go, RulesPanel.jsx, store.jsx). Fixed: Imcrypt preset 0 had a trailing duplicate ']'. Dropped: Optional flag (VoidPass always derives) and Reuse/prevPasswords (VoidPass stores zero passwords; rotation uses fresh 16-byte rot_salt). Imcrypt Argon2id defaults were 64 MiB, 3 iterations, 4 threads.",
+      "title": "Imcrypt Reference Lineage \u0026 Carryovers",
+      "body": "Imcrypt (archived Go/Wails app using image steganography) is local read-only reference in imcrypt/ (intentionally not gitignored, but never staged/committed/pushed). Carried over: Ruleset constraint model (MinLength, MaxLength, Charset + 6 presets, SameCharMax/SCM, AtLeastConstraints/ALC, AtMostConstraints/AMC) and multiset constraint-solving concepts (imcrypt/backend/generate/generate.go, database.go, RulesPanel.jsx, store.jsx). Fixed: Imcrypt preset 0 had a trailing duplicate ']'. Dropped: Optional flag (VoidPass always derives) and Reuse/prevPasswords (VoidPass stores zero passwords; rotation uses fresh 16-byte rot_salt). Imcrypt Argon2id defaults were 64 MiB, 3 iterations, 4 threads.",
       "keywords": [
         "constraints",
         "history",
@@ -84,12 +87,31 @@
       "refs": [
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-26T16:58:35Z"
+    },
+    "imcrypt-ruleset-algorithm": {
+      "id": "imcrypt-ruleset-algorithm",
+      "title": "Imcrypt Ruleset Enforcement \u0026 Generation Algorithm",
+      "body": "Imcrypt represents password candidates as order-independent rune multisets (utils.String map[rune]int). Generate() builds allowed-rune map (accm) and AtMost maps (amcm), expands each AtLeastConstraint (ALC) via CalculateStarsAndBars into all anagrammatically unique multicombinations of length Iterations, shuffles candidates and blocks, then DFS-backtracks across ALC blocks merging multisets via element-wise max (reusing overlapping runes across ALCs) while pruning on SameCharMax, AtMostConstraints, and MaxLength. Valid base multisets enter AttemptGeneration, which loops target sizes from max(MinLength, base.Size()) to MaxLength, fills remaining length one rune at a time via GetCharPool + gonanoid, builds the string, and Fisher-Yates shuffles up to min(len,5) times to avoid prevPasswords. ValidatePassword checks grapheme-cluster length, SameCharMax, Charset, AtMost, AtLeast, PrevPasswords (short-circuiting IsValid=true if Optional). Known Imcrypt bugs/limits to avoid in VoidPass: (1) GetCharPool checks atBudget[i] without checking amc.CharsetMap[r], emptying the whole pool once any AMC reaches budget; (2) CalculateStarsAndBars returns instead of continuing when an ALC rune is disallowed; (3) AttemptGeneration mutates base in place and always starts at MinLength; (4) eager stars-and-bars blows up combinatorially on large charset + high ALC iterations; (5) validator does not dedupe constraint charsets; (6) preset 0 had duplicate trailing ']'.",
+      "keywords": [
+        "algorithm",
+        "backtracking",
+        "bugs",
+        "constraints",
+        "imcrypt",
+        "multiset",
+        "stars-and-bars",
+        "validation"
+      ],
+      "refs": [
+        "docs/rulesets.md"
+      ],
+      "updated_at": "2026-11-26T16:58:20Z"
     },
     "portability-export-import": {
       "id": "portability-export-import",
-      "title": "Export, Import & Blind Sync",
-      "body": "Self-contained format doubles as store and export: plaintext header (schema_version, global_salt, argon2 params) + shuffled uniform rows + named rulesets. `vp export` with no args exports full store; with address args exports matching rows padded with fresh chaff; `--rulesets-only` exports only unbound ruleset profiles; `-o/--out` writes file (defaults to stdout). `vp import <file>` merges blindly by lookup_id retaining newer rotated_at rows without decrypting domains; `--overwrite` forces incoming rows/rulesets to win conflicts.",
+      "title": "Export, Import \u0026 Blind Sync",
+      "body": "Self-contained format doubles as store and export: plaintext header (schema_version, global_salt, argon2 params) + shuffled uniform rows + named rulesets. `vp export` with no args exports full store; with address args exports matching rows padded with fresh chaff; `--rulesets-only` exports only unbound ruleset profiles; `-o/--out` writes file (defaults to stdout). `vp import \u003cfile\u003e` merges blindly by lookup_id retaining newer rotated_at rows without decrypting domains; `--overwrite` forces incoming rows/rulesets to win conflicts.",
       "keywords": [
         "backup",
         "blind-merge",
@@ -124,8 +146,8 @@
     },
     "rotation-and-expiry": {
       "id": "rotation-and-expiry",
-      "title": "Password Rotation & Expiration Tracking",
-      "body": "Each site row stores 16-byte random rot_salt and int64 rotated_at Unix timestamp; optional expires_duration (14d, 6w, 2mo, 1y) lives inside the encrypted envelope. `--rotate`/`--rot` overwrites rot_salt, resets rotated_at, and covertly initializes site state if absent. `-e`/`--expires` sets rotation interval covertly without altering derived password. When now > rotated_at + expires_duration, `vp <address>` still derives and copies the password (non-blocking) while printing an expiration warning to stderr.",
+      "title": "Password Rotation \u0026 Expiration Tracking",
+      "body": "Each site row stores 16-byte random rot_salt and int64 rotated_at Unix timestamp; optional expires_duration (14d, 6w, 2mo, 1y) lives inside the encrypted envelope. `--rotate`/`--rot` overwrites rot_salt, resets rotated_at, and covertly initializes site state if absent. `-e`/`--expires` sets rotation interval covertly without altering derived password. When now \u003e rotated_at + expires_duration, `vp \u003caddress\u003e` still derives and copies the password (non-blocking) while printing an expiration warning to stderr.",
       "keywords": [
         "expires",
         "expiry",
@@ -160,7 +182,7 @@
     "ruleset-engine": {
       "id": "ruleset-engine",
       "title": "Deterministic Rule-Based Generation Engine",
-      "body": "Constraints per ruleset: MinLength, MaxLength (>=1, min<=max), Charset (presets: alnum-symbols, alnum, alpha, upper, lower, numeric, symbols, or custom deduplicated string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N>=1), repeatable AtMost (N:class|chars, N>=0; 0 bans chars, shorthand --ban). VoidPass adapts Imcrypt's stars-and-bars constraint solver to use deterministic cryptographic randomness seeded from K_derive + normalized address + rot_salt instead of random gonanoid/math/rand, and validates satisfiability before saving.",
+      "body": "Constraints per ruleset: MinLength, MaxLength (\u003e=1, min\u003c=max), Charset (presets: alnum-symbols, alnum, alpha, upper, lower, numeric, symbols, or custom deduplicated string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N\u003e=1), repeatable AtMost (N:class|chars, N\u003e=0; 0 bans chars, shorthand --ban). VoidPass adapts Imcrypt's stars-and-bars constraint solver to use deterministic cryptographic randomness seeded from K_derive + normalized address + rot_salt instead of random gonanoid/math/rand, and validates satisfiability before saving.",
       "keywords": [
         "at-least",
         "at-most",
@@ -178,26 +200,46 @@
       ],
       "updated_at": "2026-11-26T08:08:00Z"
     },
+    "site-data-management": {
+      "id": "site-data-management",
+      "title": "Site Data Management Commands \u0026 Flags",
+      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e (alias rm). Create/update flags: -r/--ruleset \u003cname\u003e, -e/--expires \u003cduration\u003e, -n/--note \u003ctext|@path/to/file\u003e, -c/--recovery \u003ccodes\u003e (comma-separated or repeatable -c), -t/--totp \u003csecret|otpauth://\u003e (renders live 6-digit codes on get site and vp \u003caddr\u003e --info). Update-only additive/cleanup flags: --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-totp, --clear-ruleset, --clear-expires. Delete site wipes the blind row by replacing it with fresh chaff, reverting \u003caddress\u003e to pure stateless derivation.",
+      "keywords": [
+        "chaff",
+        "delete",
+        "flags",
+        "notes",
+        "recovery",
+        "site",
+        "totp"
+      ],
+      "refs": [
+        "docs/commands.md"
+      ],
+      "updated_at": "2026-11-26T16:58:18Z"
+    },
     "storage-obfuscation": {
       "id": "storage-obfuscation",
-      "title": "Uniform Row Schema, Envelopes & Chaff Anti-Forensics",
-      "body": "Opt-in local store (SQLite via modernc.org/sqlite or flat binary) never stores plaintext domains or passwords. Uniform row schema: lookup_id (32B HMAC-SHA256(K_lookup, normalized_address)), rot_salt (16B), rotated_at (int64), ruleset (name string), nonce (24B), envelope (1,040B). Envelopes serialize optional expires_duration, notes, recovery_codes, and totp_secret (CBOR/JSON), prepend 2B big-endian length, pad with crypto/rand to 1,024B, and encrypt with XChaCha20-Poly1305 using K_row, nonce, and lookup_id as AAD (+16B tag = 1,040B). Anti-forensics: seed ~500 chaff rows on init, mutate 5-10% of chaff rows on every write/rotate/export to defeat snapshot diffs, and shuffle row order on writes/exports.",
+      "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
+      "body": "Opt-in local store (SQLite via modernc.org/sqlite or flat binary) never stores plaintext domains or passwords. Uniform row schema: lookup_id (32B HMAC-SHA256(K_lookup, normalized_address)), rot_salt (16B), rotated_at (int64), ruleset (name string), nonce (24B), envelope (1,040B). Envelopes serialize optional expires_duration, notes, recovery_codes, and totp_secret (CBOR/JSON), prepend 2B big-endian uint16 length, pad with crypto/rand to 1,024B, and encrypt with XChaCha20-Poly1305 using K_row, nonce, and lookup_id as AAD (+16B Poly1305 tag = 1,040B). Anti-forensics: seed ~500 chaff rows on init with random lookup_id/rot_salt/nonce/envelope, jittered historical rotated_at timestamps, and plausible ruleset names; mutate 5-10% of chaff rows on every write/rotate/export to defeat snapshot diffs; overwrite deleted site rows with fresh chaff; shuffle row order on writes/exports.",
       "keywords": [
         "aad",
         "anti-forensics",
         "blind-index",
         "chaff",
         "envelope",
+        "jitter",
         "obfuscation",
         "padding",
         "schema",
+        "sqlite",
         "storage",
         "totp"
       ],
       "refs": [
         "docs/security-and-storage.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-26T16:58:19Z"
     }
   },
   "edges": [
@@ -218,8 +260,18 @@
     },
     {
       "from": "cli-architecture",
+      "rel": "exposes",
+      "to": "site-data-management"
+    },
+    {
+      "from": "cli-architecture",
       "rel": "uses",
       "to": "address-normalization"
+    },
+    {
+      "from": "imcrypt-ruleset-algorithm",
+      "rel": "derived_from",
+      "to": "imcrypt-lineage"
     },
     {
       "from": "portability-export-import",
@@ -278,6 +330,11 @@
     },
     {
       "from": "ruleset-engine",
+      "rel": "references",
+      "to": "imcrypt-ruleset-algorithm"
+    },
+    {
+      "from": "ruleset-engine",
       "rel": "uses",
       "to": "crypto-hierarchy"
     },
@@ -285,6 +342,16 @@
       "from": "ruleset-engine",
       "rel": "uses",
       "to": "default-ruleset"
+    },
+    {
+      "from": "site-data-management",
+      "rel": "stored_in",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "site-data-management",
+      "rel": "uses",
+      "to": "ruleset-binding"
     },
     {
       "from": "storage-obfuscation",
