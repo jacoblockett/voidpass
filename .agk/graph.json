@@ -73,6 +73,22 @@
       ],
       "updated_at": "2026-11-26T08:08:00Z"
     },
+    "git-workflow": {
+      "id": "git-workflow",
+      "title": "Repository Git Workflow Rules",
+      "body": "Always work directly on main unless explicitly instructed to branch. Commit changes whenever work succeeds cleanly. Push with plain git push (never specify origin/branch). Never stage, commit, or push local imcrypt/ reference folder (intentionally not in .gitignore).",
+      "keywords": [
+        "commit",
+        "git",
+        "main",
+        "push",
+        "workflow"
+      ],
+      "refs": [
+        "AGENTS.md"
+      ],
+      "updated_at": "2026-11-26T19:23:17Z"
+    },
     "imcrypt-lineage": {
       "id": "imcrypt-lineage",
       "title": "Imcrypt Reference Lineage \u0026 Carryovers",
@@ -199,6 +215,25 @@
         "docs/rulesets.md"
       ],
       "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "ruleset-fix-queue": {
+      "id": "ruleset-fix-queue",
+      "title": "Queued Incremental Ruleset Bug Fixes \u0026 Optimizations",
+      "body": "Queued changes for internal/ruleset (pure Imcrypt port currently in place with 100 passing tests; apply incrementally with fidelity tests against original semantics): Bug fixes: (1) Fix GetCharPool atBudget[i] check to gate on amc.CharsetMap[r] so hitting one AMC budget does not empty the entire pool; (2) Fix CalculateStarsAndBars in-place slices.Sort(cur) mutation by sorting a copy so unsorted ALC charsets do not corrupt backtracking; (3) Fix CalculateStarsAndBars disallowed rune check to continue instead of returning early; (4) Fix AttemptGeneration mutating base.Charmap in place across length retries and sample length across [min, max] instead of always picking MinLength; (5) Deduplicate constraint charsets in FindAtMostConstraintViolators and FindAtLeastConstraintViolators; (6) Ensure preset 0 has clean 94-char printable ASCII without duplicate ']'. Performance \u0026 VoidPass evolution: (7) Replace eager CalculateStarsAndBars enumeration with lazy sampling + equivalence-class compression / on-demand backtracking to eliminate exponential blowup; (8) Incremental AMC usage tracking in fill loop; (9) Dense []int rune-index counts instead of map[rune]int; (10) Deterministic CSPRNG stream seeded from K_derive + normalized address + rot_salt for VoidPass statelessness.",
+      "keywords": [
+        "benchmarks",
+        "bugfix",
+        "optimization",
+        "queue",
+        "roadmap",
+        "ruleset"
+      ],
+      "refs": [
+        "internal/ruleset/generate.go",
+        "internal/ruleset/generate_bench_test.go",
+        "internal/ruleset/generate_test.go"
+      ],
+      "updated_at": "2026-11-26T19:23:17Z"
     },
     "site-data-management": {
       "id": "site-data-management",
@@ -342,6 +377,16 @@
       "from": "ruleset-engine",
       "rel": "uses",
       "to": "default-ruleset"
+    },
+    {
+      "from": "ruleset-fix-queue",
+      "rel": "depends_on",
+      "to": "imcrypt-ruleset-algorithm"
+    },
+    {
+      "from": "ruleset-fix-queue",
+      "rel": "targets",
+      "to": "ruleset-engine"
     },
     {
       "from": "site-data-management",
