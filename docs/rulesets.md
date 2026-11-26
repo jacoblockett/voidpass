@@ -10,7 +10,7 @@ Many websites enforce conflicting or eccentric password rules—banning specific
 
 Every site without a bound ruleset uses the permanent built-in default ruleset:
 
-- **Length:** `12` characters (`--min-length 12 --max-length 12`)
+- **Length:** `12` characters (`-l 12` / `--length 12`)
 - **Character set:** `alnum-symbols` (all 94 printable ASCII characters)
 - **At-least constraints:**
   - `1:upper` (at least 1 uppercase letter)
@@ -55,11 +55,9 @@ Duplicate characters in custom charsets are automatically deduplicated.
 
 VoidPass supports four constraint mechanisms that can be combined freely within any ruleset:
 
-### 1. Length Bounds (`--min-length`, `--max-length`, `--length`)
+### 1. Exact Length (`-l`, `--length`)
 
-- `--min-length` and `--max-length` must be whole numbers `>= 1`, with `min-length <= max-length`.
-- `--length N` sets both minimum and maximum to `N`.
-- When `min-length < max-length`, VoidPass chooses a length within `[min-length, max-length]` deterministically from the site's derivation key.
+- `--length N` (short `-l N`) sets the exact password length as a whole number `>= 1`.
 
 ### 2. Per-Character Repetition Cap (`--same-char-max`)
 
@@ -108,9 +106,9 @@ vp create ruleset readable \
 
 Before saving a ruleset, VoidPass validates that all constraints can be satisfied simultaneously. For example, VoidPass rejects rulesets where:
 
-- `min-length > max-length`, or either is `< 1`.
+- `--length` is `< 1`.
 - An `--at-least` set requires characters excluded by `--charset` or `--ban`.
-- Combined `--at-least` minimums exceed `--max-length`, exceed an `--at-most` ceiling, or violate `--same-char-max`.
+- Combined `--at-least` minimums exceed `--length`, exceed an `--at-most` ceiling, or violate `--same-char-max`.
 
 ---
 
@@ -120,7 +118,7 @@ Rulesets are stored as named profiles and **bound to sites by reference**:
 
 1. **Create a ruleset:**
    ```bash
-   vp create ruleset banking --min-length 10 --max-length 16 --charset alnum --at-least 2:upper --at-least 2:numeric
+   vp create ruleset banking --length 16 --charset alnum --at-least 2:upper --at-least 2:numeric
    ```
 2. **Inspect or list rulesets:**
    ```bash
@@ -152,8 +150,7 @@ Rulesets are stored as named profiles and **bound to sites by reference**:
 
 ```bash
 vp create ruleset bank-legacy \
-  --min-length 10 \
-  --max-length 16 \
+  --length 16 \
   --charset alnum-symbols \
   --at-least 1:upper \
   --at-least 1:lower \

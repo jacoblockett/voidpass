@@ -8,7 +8,7 @@ It derives strong, deterministic passwords on the fly from your master password 
 
 - **Stateless by default:** Generate the same password for any address on any machine using only your master password—zero files required.
 - **No passwords on disk:** Derived passwords are never stored anywhere, not even encrypted.
-- **Rich rule-based generation:** Define reusable constraint profiles (length bounds, custom character sets, banned characters, per-character repetition caps, and minimum/maximum character-class counts) and bind them to sites.
+- **Rich rule-based generation:** Define reusable constraint profiles (exact length, custom character sets, banned characters, per-character repetition caps, and minimum/maximum character-class counts) and bind them to sites.
 - **Obfuscated local state:** Optional site recipes, rotation salts, notes, 2FA recovery codes, and TOTP seeds are stored using Argon2id, HKDF-SHA256, XChaCha20-Poly1305, blind indexing, fixed-size encrypted envelopes, and chaff rows to minimize your on-disk footprint.
 - **Interactive terminal prompts:** Omit a required argument—or run bare `vp`—and VoidPass smoothly prompts for what it needs in the terminal.
 - **Portable export & blind merge:** Export your entire store, selected sites, or rulesets alone, and merge stores across devices without exposing site names.
@@ -77,8 +77,7 @@ For sites with strict password policies, create a named ruleset and bind it to t
 
 ```bash
 vp create ruleset legacy-bank \
-  --min-length 8 \
-  --max-length 16 \
+  --length 16 \
   --charset alnum-symbols \
   --at-least 1:upper \
   --at-least 1:digit \

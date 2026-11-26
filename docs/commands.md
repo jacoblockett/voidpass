@@ -78,9 +78,7 @@ vp delete ruleset [name] [--force]            # alias: vp rm ruleset [name]
 
 | Flag | Short | Value / Format | Description |
 | --- | --- | --- | --- |
-| `--min-length` | `-m` | `<int>` | Minimum password length (`>= 1`). |
-| `--max-length` | `-M` | `<int>` | Maximum password length (`>= min-length`). |
-| `--length` | `-l` | `<int>` | Shorthand to set both `--min-length` and `--max-length` to the same exact length. |
+| `--length` | `-l` | `<int>` | Exact password length (`>= 1`). |
 | `--charset` | `-c` | `<preset\|chars>` | Allowed character pool: preset name (`alnum-symbols`, `alnum`, `alpha`, `upper`, `lower`, `numeric`) or a custom string of characters. |
 | `--same-char-max` | `-s` | `<int>` | Maximum times any single character may appear (`0` = unlimited). |
 | `--at-least` | `-a` | `<N>:<class\|chars>` | Repeatable. Require at least `N` characters (`N >= 1`) from a character class or custom character set. |
@@ -91,7 +89,7 @@ vp delete ruleset [name] [--force]            # alias: vp rm ruleset [name]
 
 - **`vp update ruleset <name>`:** Because sites bind to rulesets by reference, changing a ruleset's constraints changes the passwords derived for every site referencing it. VoidPass warns and asks for confirmation when active site records reference `<name>`.
 - **`vp delete ruleset <name>`:** Warns and aborts if active site records reference `<name>`. Pass `--force` to delete the ruleset anyway and revert all referencing sites back to the built-in default ruleset.
-- **Constraint validation:** Before saving, VoidPass verifies that your length bounds, character set, repetition cap, and at-least/at-most constraints are mutually satisfiable.
+- **Constraint validation:** Before saving, VoidPass verifies that your exact length, character set, repetition cap, and at-least/at-most constraints are mutually satisfiable.
 
 See [Rulesets & Password Constraints](rulesets.md) for detailed rules, preset definitions, and examples.
 

@@ -27,7 +27,7 @@ When no custom ruleset is bound to a site (and no `-r, --ruleset` override is pa
 
 | Setting | Default Value |
 | --- | --- |
-| Length | `12` characters (`min = 12`, `max = 12`) |
+| Length | `12` characters |
 | Character set | Printable ASCII: uppercase (`A-Z`), lowercase (`a-z`), digits (`0-9`), and standard symbols (94 characters) |
 | Required classes | At least `1` uppercase, `1` lowercase, `1` digit, and `1` symbol |
 | Max same character | Unlimited (`0`) |

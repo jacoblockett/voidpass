@@ -6,18 +6,30 @@ import (
 	"unicode/utf8"
 )
 
-// IterationConstraint mirrors Imcrypt's database.IterationConstraint.
+// Clean built-in VoidPass character set presets (94-char printable ASCII without
+// Imcrypt's accidental duplicate trailing ']').
+const (
+	PresetUpper        = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	PresetLower        = "abcdefghijklmnopqrstuvwxyz"
+	PresetNumeric      = "0123456789"
+	PresetAlpha        = PresetUpper + PresetLower
+	PresetAlnum        = PresetAlpha + PresetNumeric
+	PresetSymbols      = "`~!@#$%^&*()-_=+[{]}\\|;:'\",<.>/?"
+	PresetAlnumSymbols = PresetAlnum + PresetSymbols
+)
+
+// IterationConstraint bounds how many times characters from Charset must or may
+// appear in a generated password.
 type IterationConstraint struct {
 	Type       string `json:"type"`
 	Iterations int    `json:"iterations"`
 	Charset    string `json:"charset"`
 }
 
-// Ruleset mirrors Imcrypt's database.Ruleset verbatim.
+// Ruleset defines a password generation constraint profile with an exact Length.
 type Ruleset struct {
 	Optional             bool                  `json:"optional"`
-	MinLength            int                   `json:"minLength"`
-	MaxLength            int                   `json:"maxLength"`
+	Length               int                   `json:"length"`
 	PasswordTTLIncrement int                   `json:"passwordTTLIncrement"`
 	PasswordTTLUnit      int                   `json:"passwordTTLUnit"` // 0 = day, 1 = month, 2 = year
 	Reuse                bool                  `json:"reuse"`
@@ -27,11 +39,27 @@ type Ruleset struct {
 	AtLeastConstraints   []IterationConstraint `json:"atLeastConstraints"`
 }
 
-// ValidationReport mirrors Imcrypt's database.ValidationReport verbatim.
+// DefaultRuleset returns VoidPass's permanent built-in stateless default ruleset:
+// 12 printable ASCII characters requiring >=1 upper, lower, digit, and symbol.
+func DefaultRuleset() Ruleset {
+	return Ruleset{
+		Length:               12,
+		PasswordTTLIncrement: 3,
+		PasswordTTLUnit:      1,
+		Charset:              PresetAlnumSymbols,
+		AtLeastConstraints: []IterationConstraint{
+			{Type: "ALC", Iterations: 1, Charset: PresetUpper},
+			{Type: "ALC", Iterations: 1, Charset: PresetLower},
+			{Type: "ALC", Iterations: 1, Charset: PresetNumeric},
+			{Type: "ALC", Iterations: 1, Charset: PresetSymbols},
+		},
+	}
+}
+
+// ValidationReport reports pass/fail status for each constraint in a Ruleset.
 type ValidationReport struct {
 	IsValid            bool   `json:"isValid"`
-	MinLength          bool   `json:"minLength"`
-	MaxLength          bool   `json:"maxLength"`
+	Length             bool   `json:"length"`
 	SameCharMax        bool   `json:"sameCharMax"`
 	Charset            bool   `json:"charset"`
 	AtMostConstraints  []bool `json:"atMostConstraints"`
@@ -39,18 +67,10 @@ type ValidationReport struct {
 	PrevPasswords      bool   `json:"prevPasswords"`
 }
 
-// ValidateRuleset mirrors Imcrypt's Database.ValidateRuleset verbatim.
+// ValidateRuleset checks structural validity of a Ruleset's fields.
 func ValidateRuleset(ruleset Ruleset) error {
-	if ruleset.MinLength < 1 {
-		return fmt.Errorf("the minimum length must be >= 1")
-	}
-
-	if ruleset.MaxLength < 1 {
-		return fmt.Errorf("the maximum length must be >= 1")
-	}
-
-	if ruleset.MinLength > ruleset.MaxLength {
-		return fmt.Errorf("the minimum length exceeds the maximum length (%v > %v)", ruleset.MinLength, ruleset.MaxLength)
+	if ruleset.Length < 1 {
+		return fmt.Errorf("the length must be >= 1")
 	}
 
 	if ruleset.PasswordTTLIncrement < 1 {
@@ -72,15 +92,13 @@ func ValidateRuleset(ruleset Ruleset) error {
 	return nil
 }
 
-// ValidatePassword mirrors Imcrypt's Database.ValidatePassword verbatim
-// (using stdlib utf8.RuneCountInString for zero-dependency portability).
+// ValidatePassword validates password against ruleset and prevPasswords.
 func ValidatePassword(password string, ruleset Ruleset, prevPasswords []string) (ValidationReport, error) {
 	passwordLen := utf8.RuneCountInString(password)
 
 	// booleans -> true = passed, false = failed
 	vr := ValidationReport{
-		MinLength:          passwordLen >= ruleset.MinLength,
-		MaxLength:          passwordLen <= ruleset.MaxLength,
+		Length:             passwordLen == ruleset.Length,
 		SameCharMax:        !StringViolatesSameCharMaxConstraint(password, ruleset.SameCharMax),
 		Charset:            !StringViolatesAllowedCharacters(password, ruleset.Charset),
 		AtMostConstraints:  FindAtMostConstraintViolators(password, ruleset.AtMostConstraints),
@@ -97,7 +115,7 @@ func ValidatePassword(password string, ruleset Ruleset, prevPasswords []string) 
 		return !v
 	}
 
-	if !vr.MinLength || !vr.MaxLength || !vr.SameCharMax || !vr.Charset || Any(vr.AtMostConstraints, cb) || Any(vr.AtLeastConstraints, cb) || !vr.PrevPasswords {
+	if !vr.Length || !vr.SameCharMax || !vr.Charset || Any(vr.AtMostConstraints, cb) || Any(vr.AtLeastConstraints, cb) || !vr.PrevPasswords {
 		vr.IsValid = false
 		return vr, nil
 	}
@@ -145,12 +163,17 @@ func FindAtMostConstraintViolators(s string, pcs []IterationConstraint) []bool {
 		cm[char]++
 	}
 
-	res := []bool{}
+	res := make([]bool, 0, len(pcs))
 
 	for _, pc := range pcs {
 		t := 0
+		seen := make(map[rune]bool)
 
 		for _, char := range pc.Charset {
+			if seen[char] {
+				continue
+			}
+			seen[char] = true
 			if count, exists := cm[char]; exists {
 				t += count
 			}
@@ -170,12 +193,17 @@ func FindAtLeastConstraintViolators(s string, pcs []IterationConstraint) []bool 
 		cm[char]++
 	}
 
-	res := []bool{}
+	res := make([]bool, 0, len(pcs))
 
 	for _, pc := range pcs {
 		t := 0
+		seen := make(map[rune]bool)
 
 		for _, char := range pc.Charset {
+			if seen[char] {
+				continue
+			}
+			seen[char] = true
 			if count, exists := cm[char]; exists {
 				t += count
 			}

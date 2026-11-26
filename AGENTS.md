@@ -6,9 +6,9 @@
 
 - **Core model:** Derives passwords deterministically from a master password and normalized site address without ever storing derived passwords on disk.
 - **Opt-in local state:** Stores obfuscated per-site recipes (rotation salts, named ruleset bindings, and fixed-size encrypted envelopes for expiration intervals, notes, 2FA recovery codes, and TOTP seeds) using Argon2id, HKDF-SHA256, XChaCha20-Poly1305, blind indexing, and chaff rows.
-- **Rulesets:** Named, reusable constraint profiles (length bounds, charsets, per-char repetition caps, at-least/at-most constraints) inspired by the archived Imcrypt project and bound to sites by reference.
+- **Rulesets:** Named, reusable constraint profiles (exact length, charsets, per-char repetition caps, at-least/at-most constraints) inspired by the archived Imcrypt project and bound to sites by reference.
 - **UX:** Charmbracelet `huh` interactive prompts take over whenever a required CLI argument is omitted or bare `vp` is invoked.
-- **Local reference boundary:** If `imcrypt/` exists locally, treat it as read-only reference material. It is intentionally not in `.gitignore`, but must never be modified, staged, committed, or pushed.
+- **Git workflow:** Work directly on `main` unless instructed otherwise, commit clean verified changes, and push with plain `git push`.
 
 ## Knowledge Graph (`.agk`)
 

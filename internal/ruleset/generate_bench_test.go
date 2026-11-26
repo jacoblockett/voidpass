@@ -3,10 +3,7 @@ package ruleset
 import "testing"
 
 func BenchmarkGenerate_VoidPassDefault(b *testing.B) {
-	r := baseRule(12, 12, csAlnumSymbols)
-	r.AtLeastConstraints = []IterationConstraint{
-		alc(1, csUpper), alc(1, csLower), alc(1, csDigits), alc(1, csSymbols),
-	}
+	r := DefaultRuleset()
 	b.ResetTimer()
 	for b.Loop() {
 		if _, err := Generate(r, nil); err != nil {
@@ -16,7 +13,7 @@ func BenchmarkGenerate_VoidPassDefault(b *testing.B) {
 }
 
 func BenchmarkGenerate_AtLeast3UpperLowerDigit(b *testing.B) {
-	r := baseRule(16, 16, csAlnumSymbols)
+	r := baseRule(16, csAlnumSymbols)
 	r.AtLeastConstraints = []IterationConstraint{
 		alc(3, csUpper), alc(3, csLower), alc(3, csDigits),
 	}
@@ -29,7 +26,7 @@ func BenchmarkGenerate_AtLeast3UpperLowerDigit(b *testing.B) {
 }
 
 func BenchmarkGenerate_AtLeast4Upper(b *testing.B) {
-	r := baseRule(16, 16, csAlnumSymbols)
+	r := baseRule(16, csAlnumSymbols)
 	r.AtLeastConstraints = []IterationConstraint{
 		alc(4, csUpper), alc(2, csDigits),
 	}
@@ -42,7 +39,7 @@ func BenchmarkGenerate_AtLeast4Upper(b *testing.B) {
 }
 
 func BenchmarkGenerate_AtLeast5Upper(b *testing.B) {
-	r := baseRule(16, 16, csAlnumSymbols)
+	r := baseRule(16, csAlnumSymbols)
 	r.AtLeastConstraints = []IterationConstraint{
 		alc(5, csUpper),
 	}
@@ -56,7 +53,7 @@ func BenchmarkGenerate_AtLeast5Upper(b *testing.B) {
 
 func BenchmarkGenerate_AtLeast4AlnumSorted(b *testing.B) {
 	sortedAlnum := csDigits + csUpper + csLower
-	r := baseRule(16, 16, sortedAlnum)
+	r := baseRule(16, sortedAlnum)
 	r.AtLeastConstraints = []IterationConstraint{
 		alc(4, sortedAlnum),
 	}
