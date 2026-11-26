@@ -128,6 +128,8 @@ func (k *StoreKeys) RowKey(lookupID [LookupIDSize]byte) [32]byte {
 type EnvelopePayload struct {
 	Rotated       bool     `json:"r,omitempty"`
 	Expires       string   `json:"e,omitempty"`
+	Username      string   `json:"u,omitempty"`
+	Email         string   `json:"m,omitempty"`
 	Note          string   `json:"n,omitempty"`
 	RecoveryCodes []string `json:"c,omitempty"`
 	TOTP          string   `json:"t,omitempty"`

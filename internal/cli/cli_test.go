@@ -124,12 +124,15 @@ func TestEndToEndStatelessRotationExpiryAndSites(t *testing.T) {
 		t.Fatalf("unexpected expiry warning right after rotation: %q", err6.String())
 	}
 
-	// 5. Update site with note from @file, append-note, recovery codes, and TOTP, then inspect with --info.
+	// 5. Update site with username, email, note from @file, append-note, recovery codes, and TOTP,
+	// using positional master_password, then inspect with --info and query live TOTP via -t.
 	notePath := filepath.Join(dir, "note.txt")
 	_ = os.WriteFile(notePath, []byte("Line 1 from file"), 0o600)
-	app7, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
+	app7, _, _, _ := newTestApp(t, storePath, "", tExpired)
 	if err := app7.Run([]string{
-		"update", "site", "github.com",
+		"update", "site", "github.com", "hunter2-master",
+		"-u", "octocat",
+		"-m", "octocat@example.com",
 		"-n", "@" + notePath,
 		"--append-note", "Line 2 appended",
 		"-c", "AAAA-1111,BBBB-2222",
@@ -139,15 +142,48 @@ func TestEndToEndStatelessRotationExpiryAndSites(t *testing.T) {
 		t.Fatalf("update site failed: %v", err)
 	}
 
-	app8, out8, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := app8.Run([]string{"github.com", "--info"}); err != nil {
+	app8, out8, _, _ := newTestApp(t, storePath, "", tExpired)
+	if err := app8.Run([]string{"github.com", "hunter2-master", "--info"}); err != nil {
 		t.Fatalf("--info failed: %v", err)
 	}
 	infoText := out8.String()
-	for _, want := range []string{"Site: github.com", "Line 1 from file", "Line 2 appended", "AAAA-1111", "CCCC-3333", "TOTP:"} {
+	for _, want := range []string{"Site: github.com", "Username: octocat", "Email: octocat@example.com", "Line 1 from file", "Line 2 appended", "AAAA-1111", "CCCC-3333", "TOTP: configured"} {
 		if !strings.Contains(infoText, want) {
 			t.Fatalf("--info missing %q:\n%s", want, infoText)
 		}
+	}
+	if strings.Contains(infoText, "valid ") {
+		t.Fatalf("--info must not display live TOTP code:\n%s", infoText)
+	}
+
+	// Query live TOTP via -t (clipboard + remaining time) and -t -p (plaintext + remaining time).
+	appT1, outT1, errT1, copiedT1 := newTestApp(t, storePath, "", tExpired)
+	if err := appT1.Run([]string{"github.com", "hunter2-master", "-t"}); err != nil {
+		t.Fatalf("-t failed: %v", err)
+	}
+	if len(*copiedT1) != 6 || outT1.Len() != 0 || !strings.Contains(errT1.String(), "valid ") {
+		t.Fatalf("unexpected -t result: copied=%q stdout=%q stderr=%q", *copiedT1, outT1.String(), errT1.String())
+	}
+
+	appT2, outT2, errT2, _ := newTestApp(t, storePath, "", tExpired)
+	if err := appT2.Run([]string{"github.com", "hunter2-master", "-t", "-p"}); err != nil {
+		t.Fatalf("-t -p failed: %v", err)
+	}
+	if strings.TrimSpace(outT2.String()) != *copiedT1 || !strings.Contains(errT2.String(), "valid for ") {
+		t.Fatalf("unexpected -t -p result: stdout=%q stderr=%q want=%q", outT2.String(), errT2.String(), *copiedT1)
+	}
+
+	// Clear username & email and verify removal.
+	appClear, _, _, _ := newTestApp(t, storePath, "", tExpired)
+	if err := appClear.Run([]string{"update", "site", "github.com", "hunter2-master", "--clear-username", "--clear-email"}); err != nil {
+		t.Fatalf("clear username/email failed: %v", err)
+	}
+	appCheck, outCheck, _, _ := newTestApp(t, storePath, "", tExpired)
+	if err := appCheck.Run([]string{"get", "site", "github.com", "hunter2-master"}); err != nil {
+		t.Fatalf("get site failed: %v", err)
+	}
+	if strings.Contains(outCheck.String(), "Username:") || strings.Contains(outCheck.String(), "Email:") {
+		t.Fatalf("expected username and email to be cleared:\n%s", outCheck.String())
 	}
 
 	// 6. `vp list sites` must explain why it is unsupported.

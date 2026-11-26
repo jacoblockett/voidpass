@@ -20,6 +20,8 @@ func (a *App) cmdCreateSite(args []string) error {
 	var (
 		rulesetName  string
 		expiresFlag  string
+		usernameFlag string
+		emailFlag    string
 		noteFlag     string
 		recoveryList []string
 		totpFlag     string
@@ -27,10 +29,12 @@ func (a *App) cmdCreateSite(args []string) error {
 	)
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "rotation interval (e.g. 90d, 3mo)")
+	fs.StringVarP(&usernameFlag, "username", "u", "", "site username")
+	fs.StringVarP(&emailFlag, "email", "m", "", "site email address")
 	fs.StringVarP(&noteFlag, "note", "n", "", "encrypted note (prefix @path to read from file)")
 	fs.StringArrayVarP(&recoveryList, "recovery", "c", nil, "2FA recovery codes (comma-separated or repeatable)")
 	fs.StringVarP(&totpFlag, "totp", "t", "", "TOTP secret or otpauth:// URI")
-	fs.StringVar(&masterPW, "master", "", "master password (optional)")
+	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -46,6 +50,9 @@ func (a *App) cmdCreateSite(args []string) error {
 			return err
 		}
 	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
+	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
@@ -56,8 +63,8 @@ func (a *App) cmdCreateSite(args []string) error {
 		return err
 	}
 
-	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("note") ||
-		fs.Changed("recovery") || fs.Changed("totp")
+	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
+		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") || fs.Changed("totp")
 
 	var payload crypto.EnvelopePayload
 	if !anyFlag && a.Prompter.IsInteractive() {
@@ -67,6 +74,8 @@ func (a *App) cmdCreateSite(args []string) error {
 		}
 		rulesetName = in.Ruleset
 		expiresFlag = in.Expires
+		usernameFlag = in.Username
+		emailFlag = in.Email
 		noteFlag = in.Note
 		payload.RecoveryCodes = in.RecoveryCodes
 		totpFlag = in.TOTP
@@ -86,6 +95,8 @@ func (a *App) cmdCreateSite(args []string) error {
 		}
 		payload.Expires = sp.String()
 	}
+	payload.Username = strings.TrimSpace(usernameFlag)
+	payload.Email = strings.TrimSpace(emailFlag)
 	if noteFlag != "" {
 		noteText, err := resolveNoteInput(noteFlag)
 		if err != nil {
@@ -113,7 +124,7 @@ func (a *App) cmdCreateSite(args []string) error {
 
 	lid := keys.LookupID(normAddr)
 	if _, _, exists := st.FindRow(lid); exists {
-		return fmt.Errorf("site %q already exists (use `vp update site %s`)", normAddr, normAddr)
+		return fmt.Errorf("site %q already exists (use `vp update site %s <master_password>`)", normAddr, normAddr)
 	}
 
 	var rotSalt [crypto.RotSaltSize]byte
@@ -134,7 +145,7 @@ func (a *App) cmdGetSite(args []string) error {
 	fs := pflag.NewFlagSet("get site", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
 	var masterPW string
-	fs.StringVar(&masterPW, "master", "", "master password (optional)")
+	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -148,6 +159,9 @@ func (a *App) cmdGetSite(args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
@@ -196,6 +210,10 @@ func (a *App) cmdUpdateSite(args []string) error {
 	var (
 		rulesetName   string
 		expiresFlag   string
+		usernameFlag  string
+		clearUsername bool
+		emailFlag     string
+		clearEmail    bool
 		noteFlag      string
 		appendNote    string
 		clearNote     bool
@@ -210,6 +228,10 @@ func (a *App) cmdUpdateSite(args []string) error {
 	)
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "set rotation interval")
+	fs.StringVarP(&usernameFlag, "username", "u", "", "set site username")
+	fs.BoolVar(&clearUsername, "clear-username", false, "clear stored username")
+	fs.StringVarP(&emailFlag, "email", "m", "", "set site email address")
+	fs.BoolVar(&clearEmail, "clear-email", false, "clear stored email address")
 	fs.StringVarP(&noteFlag, "note", "n", "", "replace note (prefix @path to read from file)")
 	fs.StringVar(&appendNote, "append-note", "", "append text (or @path) to existing note")
 	fs.BoolVar(&clearNote, "clear-note", false, "clear stored note")
@@ -220,7 +242,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearTOTP, "clear-totp", false, "clear stored TOTP secret")
 	fs.BoolVar(&clearRuleset, "clear-ruleset", false, "unbind custom ruleset (revert to default)")
 	fs.BoolVar(&clearExpires, "clear-expires", false, "clear expiration interval")
-	fs.StringVar(&masterPW, "master", "", "master password (optional)")
+	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -235,6 +257,9 @@ func (a *App) cmdUpdateSite(args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
@@ -314,6 +339,20 @@ func (a *App) cmdUpdateSite(args []string) error {
 		payload.Expires = sp.String()
 	}
 
+	if clearUsername {
+		payload.Username = ""
+	}
+	if fs.Changed("username") {
+		payload.Username = strings.TrimSpace(usernameFlag)
+	}
+
+	if clearEmail {
+		payload.Email = ""
+	}
+	if fs.Changed("email") {
+		payload.Email = strings.TrimSpace(emailFlag)
+	}
+
 	if clearNote {
 		payload.Note = ""
 	}
@@ -370,7 +409,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 	fs := pflag.NewFlagSet("delete site", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
 	var masterPW string
-	fs.StringVar(&masterPW, "master", "", "master password (optional)")
+	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -384,6 +423,9 @@ func (a *App) cmdDeleteSite(args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {

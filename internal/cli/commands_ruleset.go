@@ -196,6 +196,9 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 			return err
 		}
 	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
+	}
 	existing, ok := st.Rulesets[name]
 	if !ok {
 		return fmt.Errorf("ruleset %q not found", name)
@@ -319,6 +322,9 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if masterPW == "" && fs.NArg() >= 2 {
+		masterPW = fs.Arg(1)
 	}
 	if _, ok := st.Rulesets[name]; !ok {
 		return fmt.Errorf("ruleset %q not found", name)

@@ -34,6 +34,8 @@ type Prompter interface {
 type SitePromptInput struct {
 	Ruleset       string
 	Expires       string
+	Username      string
+	Email         string
 	Note          string
 	RecoveryCodes []string
 	TOTP          string
@@ -103,9 +105,10 @@ func (p *HuhPrompter) RootAction() (string, error) {
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().
-				Title("VoidPass — What would you like to do?").
+				Title("VoidPass: What would you like to do?").
 				Options(
 					huh.NewOption("Derive a password", "derive"),
+					huh.NewOption("Get a TOTP code", "totp"),
 					huh.NewOption("Create or update a site recipe", "site"),
 					huh.NewOption("Inspect a site (--info)", "site-info"),
 					huh.NewOption("Manage rulesets", "ruleset"),
@@ -370,6 +373,12 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 					return err
 				}),
 			huh.NewInput().
+				Title("Username (optional)").
+				Value(&out.Username),
+			huh.NewInput().
+				Title("Email (optional)").
+				Value(&out.Email),
+			huh.NewInput().
 				Title("Note (optional)").
 				Value(&out.Note),
 			huh.NewInput().
@@ -386,6 +395,8 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 	}
 
 	out.Expires = strings.TrimSpace(out.Expires)
+	out.Username = strings.TrimSpace(out.Username)
+	out.Email = strings.TrimSpace(out.Email)
 	out.Note = strings.TrimSpace(out.Note)
 	out.TOTP = strings.TrimSpace(out.TOTP)
 	out.RecoveryCodes = splitCommaNonEmpty(recoveryStr)

@@ -23,6 +23,7 @@ func (a *App) cmdDerive(args []string) error {
 		rotate          bool
 		rotAlias        bool
 		expiresFlag     string
+		showTOTP        bool
 		showInfo        bool
 		printOut        bool
 	)
@@ -30,8 +31,9 @@ func (a *App) cmdDerive(args []string) error {
 	fs.BoolVar(&rotate, "rotate", false, "rotate password salt")
 	fs.BoolVar(&rotAlias, "rot", false, "alias for --rotate")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "set password expiration interval")
+	fs.BoolVarP(&showTOTP, "totp", "t", false, "generate live TOTP code instead of password")
 	fs.BoolVarP(&showInfo, "info", "i", false, "show stored site metadata")
-	fs.BoolVarP(&printOut, "print", "p", false, "print derived password to stdout")
+	fs.BoolVarP(&printOut, "print", "p", false, "print derived password (or TOTP code) to stdout")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -158,6 +160,32 @@ func (a *App) cmdDerive(args []string) error {
 		siteExists = true
 	}
 
+	// Handle -t / --totp lookup (same interface as password derivation).
+	if showTOTP {
+		if !siteExists || payload.TOTP == "" {
+			return fmt.Errorf("no TOTP secret stored for %s", normAddr)
+		}
+		code, rem, err := totp.CodeAt(payload.TOTP, a.now())
+		if err != nil {
+			return fmt.Errorf("generate TOTP for %s: %w", normAddr, err)
+		}
+		if printOut {
+			fmt.Fprintln(a.Stdout, code)
+		}
+		if a.CopyToClipboard != nil {
+			if err := a.CopyToClipboard(code); err != nil {
+				if !printOut {
+					return fmt.Errorf("copy TOTP to clipboard failed (%v); rerun with --print to output to stdout", err)
+				}
+			} else if !printOut {
+				fmt.Fprintf(a.Stderr, "TOTP for %s copied to clipboard (valid %ds).\n", normAddr, rem)
+				return nil
+			}
+		}
+		fmt.Fprintf(a.Stderr, "TOTP for %s valid for %ds.\n", normAddr, rem)
+		return nil
+	}
+
 	// Handle --info inspection.
 	if showInfo {
 		if !siteExists {
@@ -256,6 +284,12 @@ func (a *App) renderSiteInfo(normAddr string, row *store.Row, payload crypto.Env
 			fmt.Fprintf(a.Stdout, "Expires: %s\n", payload.Expires)
 		}
 	}
+	if payload.Username != "" {
+		fmt.Fprintf(a.Stdout, "Username: %s\n", payload.Username)
+	}
+	if payload.Email != "" {
+		fmt.Fprintf(a.Stdout, "Email: %s\n", payload.Email)
+	}
 	if payload.Note != "" {
 		fmt.Fprintf(a.Stdout, "Note:\n%s\n", payload.Note)
 	}
@@ -266,11 +300,6 @@ func (a *App) renderSiteInfo(normAddr string, row *store.Row, payload crypto.Env
 		}
 	}
 	if payload.TOTP != "" {
-		code, rem, err := totp.CodeAt(payload.TOTP, a.now())
-		if err != nil {
-			fmt.Fprintf(a.Stdout, "TOTP: (invalid secret: %v)\n", err)
-		} else {
-			fmt.Fprintf(a.Stdout, "TOTP: %s (valid %ds)\n", code, rem)
-		}
+		fmt.Fprintf(a.Stdout, "TOTP: configured (query with: vp %s <master_password> -t)\n", normAddr)
 	}
 }

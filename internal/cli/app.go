@@ -116,6 +116,8 @@ func (a *App) runInteractiveHome() error {
 	switch action {
 	case "derive":
 		return a.cmdDerive(nil)
+	case "totp":
+		return a.cmdDerive([]string{"--totp"})
 	case "site":
 		sub, err := a.Prompter.Select("Site action", []string{"create", "get", "update", "delete"})
 		if err != nil {
@@ -245,34 +247,37 @@ func (a *App) loadOrInitStore() (*store.Store, string, bool, error) {
 }
 
 func (a *App) printHelp() {
-	fmt.Fprintln(a.Stdout, `VoidPass (vp) — semi-stateless CLI password manager
+	fmt.Fprintln(a.Stdout, `VoidPass (vp) - semi-stateless CLI password manager
 
 Usage:
-  vp [address] [master_password] [flags]
+  vp <address> <master_password> [flags]
   vp <command> [args] [flags]
+
+Omit any required argument (or run bare vp) for interactive prompts.
 
 Root Flags:
   -r, --ruleset <name>      Override ruleset for this derivation
       --rotate, --rot       Rotate site salt and copy new password
   -e, --expires <duration>  Set rotation interval (14d, 6w, 2mo, 1y)
-  -i, --info                Decrypt and display stored site metadata
-  -p, --print               Print derived password to stdout
-      --store <path>        Override local store path (default ~/.voidpass/store.vpdb)
+  -t, --totp                Generate live TOTP code instead of password
+  -i, --info                Display stored site metadata
+  -p, --print               Print password (or TOTP code with -t) to stdout
+      --store <path>        Override store path (default ~/.voidpass/store.vpdb)
 
 Ruleset Commands:
-  vp create ruleset [name] [-l N] [-c preset|chars] [-s N] [-a N:set]... [-x N:set]... [-b chars]
-  vp get ruleset [name]
+  vp create ruleset <name> [-l N] [-c preset|chars] [-s N] [-a N:set]... [-x N:set]... [-b chars]
+  vp get ruleset <name>
   vp list rulesets          (alias: ls)
-  vp update ruleset [name] [constraint flags...] [--force]
-  vp delete ruleset [name]  (alias: rm) [--force]
+  vp update ruleset <name> <master_password> [constraint flags...] [--force]
+  vp delete ruleset <name> <master_password> [--force]  (alias: rm)
 
 Site Commands:
-  vp create site [address] [-r name] [-e dur] [-n text|@file] [-c codes] [-t totp]
-  vp get site [address]
-  vp update site [address] [site flags...] [--append-note] [--clear-*]
-  vp delete site [address]  (alias: rm)
+  vp create site <address> <master_password> [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp]
+  vp get site <address> <master_password>
+  vp update site <address> <master_password> [site flags...] [--append-note] [--clear-*]
+  vp delete site <address> <master_password>  (alias: rm)
 
 Portability:
   vp export [address...] [-o file] [--rulesets-only]
-  vp import [file] [--overwrite]`)
+  vp import <file> [--overwrite]`)
 }

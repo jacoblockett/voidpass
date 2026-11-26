@@ -19,7 +19,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/prompts.go (Charmbracelet huh v0.8.0 + spf13/pflag). Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print, --store). Bare vp launches huh action menu; any subcommand missing required args falls back to huh forms; piped stdin reads master password cleanly in non-TTY environments. Clipboard copy via zero-CGo internal/clipboard (Win32 user32.dll on Windows; pbcopy/wl-copy/xclip/xsel on Unix). Subcommands: create/get/list(ls)/update/delete(rm) ruleset(s) and site, export, import; list sites returns clear privacy error.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/prompts.go (Charmbracelet huh v0.8.0 + spf13/pflag). Primary syntax uses expected positional \u003cmaster_password\u003e: vp \u003caddress\u003e \u003cmaster_password\u003e [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -t/--totp, -i/--info, -p/--print, --store). Root -t/--totp generates live TOTP code (clipboard by default, stdout with -p) and relays remaining validity on stderr; --info and get site do NOT display live TOTP codes. Bare vp launches huh action menu; omitting any required arg (including \u003cmaster_password\u003e) falls back to huh prompts or piped stdin. Site commands (create/get/update/delete site) and ruleset update/delete also accept positional \u003cmaster_password\u003e. User-facing docs and CLI text must stay concise and use zero em-dashes.",
       "keywords": [
         "cli",
         "clipboard",
@@ -27,7 +27,9 @@
         "huh",
         "info",
         "interactive",
+        "no-em-dash",
         "stdout",
+        "totp",
         "ux",
         "vp"
       ],
@@ -38,7 +40,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-26T19:52:20Z"
+      "updated_at": "2026-11-26T23:27:43Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -222,25 +224,27 @@
     "site-data-management": {
       "id": "site-data-management",
       "title": "Site Data Management Commands \u0026 Flags",
-      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e (alias rm). Create/update flags: -r/--ruleset \u003cname\u003e, -e/--expires \u003cduration\u003e, -n/--note \u003ctext|@path/to/file\u003e, -c/--recovery \u003ccodes\u003e (comma-separated or repeatable -c), -t/--totp \u003csecret|otpauth://\u003e (renders live 6-digit codes on get site and vp \u003caddr\u003e --info). Update-only additive/cleanup flags: --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-totp, --clear-ruleset, --clear-expires. Delete site wipes the blind row by replacing it with fresh chaff, reverting \u003caddress\u003e to pure stateless derivation.",
+      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e \u003cmaster_password\u003e (alias rm; omits master_password to prompt via huh). Create/update flags: -r/--ruleset \u003cname\u003e, -e/--expires \u003cduration\u003e, -u/--username \u003ctext\u003e, -m/--email \u003ctext\u003e, -n/--note \u003ctext|@path/to/file\u003e, -c/--recovery \u003ccodes\u003e (comma-separated or repeatable -c), -t/--totp \u003csecret|otpauth://\u003e (queried separately via vp \u003caddress\u003e \u003cmaster_password\u003e -t). Update-only additive/cleanup flags: --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires. Delete site overwrites the blind row with fresh chaff, reverting \u003caddress\u003e to stateless derivation.",
       "keywords": [
         "chaff",
         "delete",
+        "email",
         "flags",
         "notes",
         "recovery",
         "site",
-        "totp"
+        "totp",
+        "username"
       ],
       "refs": [
         "docs/commands.md"
       ],
-      "updated_at": "2026-11-26T16:58:18Z"
+      "updated_at": "2026-11-26T23:27:44Z"
     },
     "storage-obfuscation": {
       "id": "storage-obfuscation",
       "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
-      "body": "Implemented in internal/store (store.go). Self-contained flat binary VPDB v1 stored at ~/.voidpass/store.vpdb via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename) with zero SQLite freelist/WAL forensic leaks. 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds Rotated bool (so unrotated real rows still store random rot_salt indistinguishable from chaff while preserving stateless derivation!), Expires, Note, RecoveryCodes, TOTP, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows with jittered historical timestamps (past 2y) and plausible ruleset names; MutateChaff verifies non-real rows via Poly1305 OpenEnvelope before mutating 5-10% so real rows are never corrupted; DeleteSite replaces row in place with fresh chaff; CountRealRulesetRefs authenticates real referencing rows via Poly1305.",
+      "body": "Implemented in internal/store (store.go). Self-contained flat binary VPDB v1 stored at ~/.voidpass/store.vpdb via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename) with zero SQLite freelist/WAL forensic leaks. 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds Rotated bool (so unrotated real rows still store random rot_salt indistinguishable from chaff while preserving stateless derivation), Expires, Username, Email, Note, RecoveryCodes, TOTP, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows with jittered historical timestamps (past 2y) and plausible ruleset names; MutateChaff verifies non-real rows via Poly1305 OpenEnvelope before mutating 5-10% so real rows are never corrupted; DeleteSite replaces row in place with fresh chaff; CountRealRulesetRefs authenticates real referencing rows via Poly1305.",
       "keywords": [
         "aad",
         "anti-forensics",
@@ -260,7 +264,7 @@
         "internal/crypto/crypto.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-26T19:52:19Z"
+      "updated_at": "2026-11-26T23:27:44Z"
     }
   },
   "edges": [
