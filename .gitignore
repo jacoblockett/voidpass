@@ -1,6 +1,6 @@
 # Go binaries and build outputs
-vp
-vp.exe
+/vp
+/vp.exe
 *.exe
 *.exe~
 *.dll
