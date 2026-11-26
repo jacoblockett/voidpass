@@ -3,6 +3,7 @@ package ruleset
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -214,4 +215,28 @@ func FindAtLeastConstraintViolators(s string, pcs []IterationConstraint) []bool 
 	}
 
 	return res
+}
+
+// DedupeString returns s with duplicate runes removed, preserving first-seen order.
+func DedupeString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	seen := make(map[rune]bool)
+	for _, r := range s {
+		if !seen[r] {
+			seen[r] = true
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Any reports whether c returns true for any element of s.
+func Any[T any](s []T, c func(v T, i int) bool) bool {
+	for i, v := range s {
+		if c(v, i) {
+			return true
+		}
+	}
+	return false
 }

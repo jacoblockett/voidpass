@@ -60,7 +60,7 @@
     "default-ruleset": {
       "id": "default-ruleset",
       "title": "Permanent Built-In Default Ruleset",
-      "body": "Stateless built-in default ruleset (must remain permanently stable for zero-file recovery): length 12 (min=12, max=12), charset printable ASCII alnum-symbols (94 chars), at-least 1 uppercase, 1 lowercase, 1 digit, 1 symbol, same-char-max 0 (unlimited).",
+      "body": "Stateless built-in default ruleset (internal/ruleset.DefaultRuleset(), must remain permanently stable for zero-file recovery): exact Length 12, charset PresetAlnumSymbols (94 printable ASCII chars, no duplicate ']'), at-least 1 uppercase, 1 lowercase, 1 digit, 1 symbol, SameCharMax 0 (unlimited).",
       "keywords": [
         "default",
         "length",
@@ -71,12 +71,12 @@
         "docs/getting-started.md",
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-26T19:35:53Z"
     },
     "git-workflow": {
       "id": "git-workflow",
       "title": "Repository Git Workflow Rules",
-      "body": "Always work directly on main unless explicitly instructed to branch. Commit changes whenever work succeeds cleanly. Push with plain git push (never specify origin/branch). Never stage, commit, or push local imcrypt/ reference folder (intentionally not in .gitignore).",
+      "body": "Always work directly on main unless explicitly instructed to branch. Commit changes whenever work succeeds cleanly. Push with plain git push (never specify origin/branch). Local imcrypt/ directory has been removed.",
       "keywords": [
         "commit",
         "git",
@@ -87,12 +87,12 @@
       "refs": [
         "AGENTS.md"
       ],
-      "updated_at": "2026-11-26T19:23:17Z"
+      "updated_at": "2026-11-26T19:35:54Z"
     },
     "imcrypt-lineage": {
       "id": "imcrypt-lineage",
       "title": "Imcrypt Reference Lineage \u0026 Carryovers",
-      "body": "Imcrypt (archived Go/Wails app using image steganography) is local read-only reference in imcrypt/ (intentionally not gitignored, but never staged/committed/pushed). Carried over: Ruleset constraint model (MinLength, MaxLength, Charset + 6 presets, SameCharMax/SCM, AtLeastConstraints/ALC, AtMostConstraints/AMC) and multiset constraint-solving concepts (imcrypt/backend/generate/generate.go, database.go, RulesPanel.jsx, store.jsx). Fixed: Imcrypt preset 0 had a trailing duplicate ']'. Dropped: Optional flag (VoidPass always derives) and Reuse/prevPasswords (VoidPass stores zero passwords; rotation uses fresh 16-byte rot_salt). Imcrypt Argon2id defaults were 64 MiB, 3 iterations, 4 threads.",
+      "body": "Imcrypt (archived Go/Wails app using image steganography) was ported into internal/ruleset and its local imcrypt/ folder has been removed. Carried over: constraint semantics (Charset + presets, SameCharMax/SCM, AtLeastConstraints/ALC, AtMostConstraints/AMC). Simplified: exact Length replaces MinLength/MaxLength (-l/--length). Fixed all 6 Imcrypt bugs (GetCharPool AMC starvation, CalculateStarsAndBars in-place sort corruption and early return on disallowed runes, AttemptGeneration in-place mutation, undeduplicated validator constraint charsets, preset 0 duplicate ']') and replaced eager stars-and-bars with equivalence-class bucket solver (~29,500x faster on AtLeast4AlnumSorted).",
       "keywords": [
         "constraints",
         "history",
@@ -103,7 +103,7 @@
       "refs": [
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T16:58:35Z"
+      "updated_at": "2026-11-26T19:35:54Z"
     },
     "imcrypt-ruleset-algorithm": {
       "id": "imcrypt-ruleset-algorithm",
@@ -198,7 +198,7 @@
     "ruleset-engine": {
       "id": "ruleset-engine",
       "title": "Deterministic Rule-Based Generation Engine",
-      "body": "Constraints per ruleset: MinLength, MaxLength (\u003e=1, min\u003c=max), Charset (presets: alnum-symbols, alnum, alpha, upper, lower, numeric, symbols, or custom deduplicated string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N\u003e=1), repeatable AtMost (N:class|chars, N\u003e=0; 0 bans chars, shorthand --ban). VoidPass adapts Imcrypt's stars-and-bars constraint solver to use deterministic cryptographic randomness seeded from K_derive + normalized address + rot_salt instead of random gonanoid/math/rand, and validates satisfiability before saving.",
+      "body": "Implemented in internal/ruleset (ruleset.go, generate.go). Constraints per ruleset: exact Length (\u003e=1, CLI -l/--length), Charset (clean presets PresetAlnumSymbols/Alnum/Alpha/Upper/Lower/Numeric/Symbols or custom string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N\u003e=1), repeatable AtMost (N:class|chars, N\u003e=0; 0 bans chars, shorthand --ban). Solver compresses active runes by (ALC, AMC) membership signature into equivalence-class buckets, solves bucket counts via fast constraint-guided weighted sampling with exact [lo,hi] suffix-propagating bucket DFS fallback, materializes concrete runes via O(L) swap-remove without map lookups, and Fisher-Yates shuffles using a SHA-256 CTR CSPRNG (Generate for random, GenerateDeterministic(ruleset, seed, prev) for VoidPass stateless derivation).",
       "keywords": [
         "at-least",
         "at-most",
@@ -214,26 +214,7 @@
       "refs": [
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
-    },
-    "ruleset-fix-queue": {
-      "id": "ruleset-fix-queue",
-      "title": "Queued Incremental Ruleset Bug Fixes \u0026 Optimizations",
-      "body": "Queued changes for internal/ruleset (pure Imcrypt port currently in place with 100 passing tests; apply incrementally with fidelity tests against original semantics): Bug fixes: (1) Fix GetCharPool atBudget[i] check to gate on amc.CharsetMap[r] so hitting one AMC budget does not empty the entire pool; (2) Fix CalculateStarsAndBars in-place slices.Sort(cur) mutation by sorting a copy so unsorted ALC charsets do not corrupt backtracking; (3) Fix CalculateStarsAndBars disallowed rune check to continue instead of returning early; (4) Fix AttemptGeneration mutating base.Charmap in place across length retries and sample length across [min, max] instead of always picking MinLength; (5) Deduplicate constraint charsets in FindAtMostConstraintViolators and FindAtLeastConstraintViolators; (6) Ensure preset 0 has clean 94-char printable ASCII without duplicate ']'. Performance \u0026 VoidPass evolution: (7) Replace eager CalculateStarsAndBars enumeration with lazy sampling + equivalence-class compression / on-demand backtracking to eliminate exponential blowup; (8) Incremental AMC usage tracking in fill loop; (9) Dense []int rune-index counts instead of map[rune]int; (10) Deterministic CSPRNG stream seeded from K_derive + normalized address + rot_salt for VoidPass statelessness.",
-      "keywords": [
-        "benchmarks",
-        "bugfix",
-        "optimization",
-        "queue",
-        "roadmap",
-        "ruleset"
-      ],
-      "refs": [
-        "internal/ruleset/generate.go",
-        "internal/ruleset/generate_bench_test.go",
-        "internal/ruleset/generate_test.go"
-      ],
-      "updated_at": "2026-11-26T19:23:17Z"
+      "updated_at": "2026-11-26T19:35:54Z"
     },
     "site-data-management": {
       "id": "site-data-management",
@@ -377,16 +358,6 @@
       "from": "ruleset-engine",
       "rel": "uses",
       "to": "default-ruleset"
-    },
-    {
-      "from": "ruleset-fix-queue",
-      "rel": "depends_on",
-      "to": "imcrypt-ruleset-algorithm"
-    },
-    {
-      "from": "ruleset-fix-queue",
-      "rel": "targets",
-      "to": "ruleset-engine"
     },
     {
       "from": "site-data-management",

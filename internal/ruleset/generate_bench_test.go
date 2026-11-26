@@ -64,3 +64,20 @@ func BenchmarkGenerate_AtLeast4AlnumSorted(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkGenerate_Heavy64Char20Each(b *testing.B) {
+	r := baseRule(64, csAlnumSymbols)
+	r.SameCharMax = 3
+	r.AtLeastConstraints = []IterationConstraint{
+		alc(20, csUpper), alc(20, csLower), alc(10, csDigits), alc(10, csSymbols),
+	}
+	r.AtMostConstraints = []IterationConstraint{
+		amc(12, csSymbols), amc(0, "\"'<>\\`"),
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := Generate(r, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

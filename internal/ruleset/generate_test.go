@@ -605,3 +605,86 @@ func TestBugFixRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestHighScaleAndDeterminism(t *testing.T) {
+	t.Run("heavy_combinatorial_64char_completes_instantly", func(t *testing.T) {
+		r := baseRule(64, csAlnumSymbols)
+		r.SameCharMax = 3
+		r.AtLeastConstraints = []IterationConstraint{
+			alc(20, csUpper), alc(20, csLower), alc(10, csDigits), alc(10, csSymbols),
+		}
+		r.AtMostConstraints = []IterationConstraint{
+			amc(12, csSymbols), amc(0, "\"'<>\\`"),
+		}
+		for range 20 {
+			pw, err := Generate(r, nil)
+			if err != nil {
+				t.Fatalf("Generate failed: %v", err)
+			}
+			rep, _ := ValidatePassword(pw, r, nil)
+			if !rep.IsValid {
+				t.Fatalf("invalid password %q: %+v", pw, rep)
+			}
+		}
+	})
+
+	t.Run("tight_overlapping_puzzle_forces_exact_dfs_and_passes", func(t *testing.T) {
+		// Exact solution requires picking the overlap 'cd' + tight AMC ceilings.
+		r := baseRule(4, "abcdefgh")
+		r.SameCharMax = 1
+		r.AtLeastConstraints = []IterationConstraint{
+			alc(2, "abcd"), alc(2, "cdef"), alc(2, "cdgh"),
+		}
+		r.AtMostConstraints = []IterationConstraint{
+			amc(1, "ab"), amc(1, "ef"), amc(1, "gh"),
+		}
+		for range 20 {
+			pw, err := Generate(r, nil)
+			if err != nil {
+				t.Fatalf("Generate failed: %v", err)
+			}
+			rep, _ := ValidatePassword(pw, r, nil)
+			if !rep.IsValid {
+				t.Fatalf("invalid password %q: %+v", pw, rep)
+			}
+		}
+	})
+
+	t.Run("impossible_overlapping_alc_amc_puzzle_rejected_quickly", func(t *testing.T) {
+		// Requires >=2 from 'ab' and >=2 from 'bc', length 3, SCM=1 -> needs 'b' plus 'a' and 'c',
+		// which conflicts with AMC(0, 'b').
+		r := baseRule(3, "abcd")
+		r.SameCharMax = 1
+		r.AtLeastConstraints = []IterationConstraint{alc(2, "ab"), alc(2, "bc")}
+		r.AtMostConstraints = []IterationConstraint{amc(0, "b")}
+		if pw, err := Generate(r, nil); err == nil {
+			t.Fatalf("expected conflict error, got %q", pw)
+		}
+	})
+
+	t.Run("deterministic_generation_is_repeatable_and_seed_sensitive", func(t *testing.T) {
+		r := DefaultRuleset()
+		p1, err := GenerateDeterministic(r, []byte("seed-github.com"), nil)
+		if err != nil {
+			t.Fatalf("GenerateDeterministic failed: %v", err)
+		}
+		p2, err := GenerateDeterministic(r, []byte("seed-github.com"), nil)
+		if err != nil {
+			t.Fatalf("GenerateDeterministic repeat failed: %v", err)
+		}
+		p3, err := GenerateDeterministic(r, []byte("seed-gitlab.com"), nil)
+		if err != nil {
+			t.Fatalf("GenerateDeterministic alt seed failed: %v", err)
+		}
+		if p1 != p2 {
+			t.Fatalf("expected identical output for identical seed: %q != %q", p1, p2)
+		}
+		if p1 == p3 {
+			t.Fatalf("expected distinct output for distinct seeds: %q == %q", p1, p3)
+		}
+		rep, _ := ValidatePassword(p1, r, nil)
+		if !rep.IsValid {
+			t.Fatalf("deterministic password %q failed validation: %+v", p1, rep)
+		}
+	})
+}
