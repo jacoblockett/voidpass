@@ -1,0 +1,300 @@
+{
+  "version": 1,
+  "nodes": {
+    "address-normalization": {
+      "id": "address-normalization",
+      "title": "Address Normalization Pipeline",
+      "body": "Every <address> passes through a deterministic 5-step normalizer before derivation or blind lookup: (1) trim whitespace and prepend https:// if :// missing; (2) lowercase hostname, strip :80/:443, strip leading www. only (preserve other subdomains like admin.); (3) strip query strings and fragments; (4) path.Clean and trim trailing slash so / becomes empty and /login/ becomes /login; (5) join host + path. Examples: https://www.github.com/ -> github.com; https://admin.github.com -> admin.github.com; https://www.github.com/login/?ref=nav -> github.com/login.",
+      "keywords": [
+        "address",
+        "domain",
+        "normalization",
+        "url"
+      ],
+      "refs": [
+        "docs/getting-started.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "cli-architecture": {
+      "id": "cli-architecture",
+      "title": "CLI Command & Interactive UX Architecture",
+      "body": "Root derivation: vp [address] [master_password] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -i/--info, -p/--print). Bare `vp` launches a Charmbracelet `huh` interactive prompt for target address or site/ruleset management. Any subcommand missing required args falls back to `huh` forms. Subcommands use verb-noun layout: create/get/list/update/delete ruleset (aliases ls, rm); create/get/update/delete site (alias rm); export/import. No `list sites` command exists because plaintext domains are never stored. Master password falls back to masked prompt or stdin pipe.",
+      "keywords": [
+        "cli",
+        "commands",
+        "huh",
+        "interactive",
+        "ux",
+        "vp"
+      ],
+      "refs": [
+        "README.md",
+        "docs/commands.md",
+        "docs/getting-started.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "crypto-hierarchy": {
+      "id": "crypto-hierarchy",
+      "title": "Cryptographic Key Hierarchy & Stateless Salt Separation",
+      "body": "Uses Argon2id (golang.org/x/crypto/argon2), HKDF-SHA256 (golang.org/x/crypto/hkdf), HMAC-SHA256, and XChaCha20-Poly1305 (golang.org/x/crypto/chacha20poly1305). Stateless derivation salt is separated from store global_salt: K_derive uses a fixed public domain-separation salt (voidpass:v1) + normalized address + optional rot_salt so zero-file stateless recovery always matches local state and adding notes/expiry never alters derived passwords. Local store derives store_master_key = Argon2id(master_password, global_salt, memory, iterations, threads), then K_lookup = HKDF(store_master_key, 'voidpass:lookup'), K_vault = HKDF(store_master_key, 'voidpass:vault'), K_row = HMAC-SHA256(K_vault, lookup_id). Zero machine-specific device peppers.",
+      "keywords": [
+        "argon2id",
+        "crypto",
+        "hkdf",
+        "hmac",
+        "kdf",
+        "salt",
+        "stateless",
+        "xchacha20"
+      ],
+      "refs": [
+        "docs/security-and-storage.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "default-ruleset": {
+      "id": "default-ruleset",
+      "title": "Permanent Built-In Default Ruleset",
+      "body": "Stateless built-in default ruleset (must remain permanently stable for zero-file recovery): length 12 (min=12, max=12), charset printable ASCII alnum-symbols (94 chars), at-least 1 uppercase, 1 lowercase, 1 digit, 1 symbol, same-char-max 0 (unlimited).",
+      "keywords": [
+        "default",
+        "length",
+        "ruleset",
+        "stateless"
+      ],
+      "refs": [
+        "docs/getting-started.md",
+        "docs/rulesets.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "imcrypt-lineage": {
+      "id": "imcrypt-lineage",
+      "title": "Imcrypt Reference Lineage & Carryovers",
+      "body": "Imcrypt (archived Go/Wails app using image steganography) is read-only local reference in gitignored imcrypt/. Carried over: Ruleset constraint model (MinLength, MaxLength, Charset + 6 presets, SameCharMax/SCM, AtLeastConstraints/ALC, AtMostConstraints/AMC) and stars-and-bars feasibility solver (imcrypt/backend/generate/generate.go, database.go, RulesPanel.jsx, store.jsx). Fixed: Imcrypt preset 0 had a trailing duplicate ']'. Dropped: Optional flag (VoidPass always derives) and Reuse/prevPasswords (VoidPass stores zero passwords; rotation uses fresh 16-byte rot_salt). Imcrypt Argon2id defaults were 64 MiB, 3 iterations, 4 threads.",
+      "keywords": [
+        "constraints",
+        "history",
+        "imcrypt",
+        "lineage",
+        "ruleset"
+      ],
+      "refs": [
+        "docs/rulesets.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "portability-export-import": {
+      "id": "portability-export-import",
+      "title": "Export, Import & Blind Sync",
+      "body": "Self-contained format doubles as store and export: plaintext header (schema_version, global_salt, argon2 params) + shuffled uniform rows + named rulesets. `vp export` with no args exports full store; with address args exports matching rows padded with fresh chaff; `--rulesets-only` exports only unbound ruleset profiles; `-o/--out` writes file (defaults to stdout). `vp import <file>` merges blindly by lookup_id retaining newer rotated_at rows without decrypting domains; `--overwrite` forces incoming rows/rulesets to win conflicts.",
+      "keywords": [
+        "backup",
+        "blind-merge",
+        "chaff",
+        "export",
+        "import",
+        "portability",
+        "sync"
+      ],
+      "refs": [
+        "docs/commands.md",
+        "docs/export-and-sync.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "project-overview": {
+      "id": "project-overview",
+      "title": "VoidPass Project Overview",
+      "body": "VoidPass (vp) is a cross-platform, semi-stateless CLI password manager in Go (github.com/jacoblockett/voidpass, MIT license). Core goals: (1) stateless deterministic password derivation by default, (2) zero passwords ever saved to disk with obfuscated opt-in local recipes, (3) rich rule-based generation via named site recipes, (4) Charmbracelet huh interactive prompts when arguments are omitted, (5) Argon2id KDF and XChaCha20-Poly1305 encryption, (6) optional encrypted notes/2FA recovery codes/TOTP seeds, (7) portable export/import.",
+      "keywords": [
+        "go",
+        "goals",
+        "overview",
+        "password-manager",
+        "voidpass"
+      ],
+      "refs": [
+        "README.md",
+        "AGENTS.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "rotation-and-expiry": {
+      "id": "rotation-and-expiry",
+      "title": "Password Rotation & Expiration Tracking",
+      "body": "Each site row stores 16-byte random rot_salt and int64 rotated_at Unix timestamp; optional expires_duration (14d, 6w, 2mo, 1y) lives inside the encrypted envelope. `--rotate`/`--rot` overwrites rot_salt, resets rotated_at, and covertly initializes site state if absent. `-e`/`--expires` sets rotation interval covertly without altering derived password. When now > rotated_at + expires_duration, `vp <address>` still derives and copies the password (non-blocking) while printing an expiration warning to stderr.",
+      "keywords": [
+        "expires",
+        "expiry",
+        "rot-salt",
+        "rotate",
+        "rotation",
+        "ttl"
+      ],
+      "refs": [
+        "docs/commands.md",
+        "docs/security-and-storage.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "ruleset-binding": {
+      "id": "ruleset-binding",
+      "title": "Named Ruleset Binding Model",
+      "body": "Named rulesets live in a separate store table/section and are bound to site rows by reference (ruleset name; chaff rows use plausible ruleset names). Updating a ruleset (`vp update ruleset`) warns and confirms when active sites reference it because modifying constraints changes derived passwords. Deleting a ruleset (`vp delete ruleset`) warns and aborts if referenced unless `--force` is passed, reverting affected sites to the built-in default ruleset.",
+      "keywords": [
+        "binding",
+        "delete",
+        "reference",
+        "ruleset",
+        "update"
+      ],
+      "refs": [
+        "docs/commands.md",
+        "docs/rulesets.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "ruleset-engine": {
+      "id": "ruleset-engine",
+      "title": "Deterministic Rule-Based Generation Engine",
+      "body": "Constraints per ruleset: MinLength, MaxLength (>=1, min<=max), Charset (presets: alnum-symbols, alnum, alpha, upper, lower, numeric, symbols, or custom deduplicated string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N>=1), repeatable AtMost (N:class|chars, N>=0; 0 bans chars, shorthand --ban). VoidPass adapts Imcrypt's stars-and-bars constraint solver to use deterministic cryptographic randomness seeded from K_derive + normalized address + rot_salt instead of random gonanoid/math/rand, and validates satisfiability before saving.",
+      "keywords": [
+        "at-least",
+        "at-most",
+        "ban",
+        "charset",
+        "constraints",
+        "deterministic",
+        "generator",
+        "presets",
+        "ruleset",
+        "same-char-max"
+      ],
+      "refs": [
+        "docs/rulesets.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    },
+    "storage-obfuscation": {
+      "id": "storage-obfuscation",
+      "title": "Uniform Row Schema, Envelopes & Chaff Anti-Forensics",
+      "body": "Opt-in local store (SQLite via modernc.org/sqlite or flat binary) never stores plaintext domains or passwords. Uniform row schema: lookup_id (32B HMAC-SHA256(K_lookup, normalized_address)), rot_salt (16B), rotated_at (int64), ruleset (name string), nonce (24B), envelope (1,040B). Envelopes serialize optional expires_duration, notes, recovery_codes, and totp_secret (CBOR/JSON), prepend 2B big-endian length, pad with crypto/rand to 1,024B, and encrypt with XChaCha20-Poly1305 using K_row, nonce, and lookup_id as AAD (+16B tag = 1,040B). Anti-forensics: seed ~500 chaff rows on init, mutate 5-10% of chaff rows on every write/rotate/export to defeat snapshot diffs, and shuffle row order on writes/exports.",
+      "keywords": [
+        "aad",
+        "anti-forensics",
+        "blind-index",
+        "chaff",
+        "envelope",
+        "obfuscation",
+        "padding",
+        "schema",
+        "storage",
+        "totp"
+      ],
+      "refs": [
+        "docs/security-and-storage.md"
+      ],
+      "updated_at": "2026-11-26T08:08:00Z"
+    }
+  },
+  "edges": [
+    {
+      "from": "cli-architecture",
+      "rel": "exposes",
+      "to": "portability-export-import"
+    },
+    {
+      "from": "cli-architecture",
+      "rel": "exposes",
+      "to": "rotation-and-expiry"
+    },
+    {
+      "from": "cli-architecture",
+      "rel": "exposes",
+      "to": "ruleset-binding"
+    },
+    {
+      "from": "cli-architecture",
+      "rel": "uses",
+      "to": "address-normalization"
+    },
+    {
+      "from": "portability-export-import",
+      "rel": "depends_on",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "project-overview",
+      "rel": "defines",
+      "to": "cli-architecture"
+    },
+    {
+      "from": "project-overview",
+      "rel": "defines",
+      "to": "crypto-hierarchy"
+    },
+    {
+      "from": "project-overview",
+      "rel": "defines",
+      "to": "ruleset-engine"
+    },
+    {
+      "from": "project-overview",
+      "rel": "defines",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "rotation-and-expiry",
+      "rel": "stored_in",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "rotation-and-expiry",
+      "rel": "uses",
+      "to": "crypto-hierarchy"
+    },
+    {
+      "from": "ruleset-binding",
+      "rel": "falls_back_to",
+      "to": "default-ruleset"
+    },
+    {
+      "from": "ruleset-binding",
+      "rel": "references",
+      "to": "ruleset-engine"
+    },
+    {
+      "from": "ruleset-binding",
+      "rel": "stored_in",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "ruleset-engine",
+      "rel": "derived_from",
+      "to": "imcrypt-lineage"
+    },
+    {
+      "from": "ruleset-engine",
+      "rel": "uses",
+      "to": "crypto-hierarchy"
+    },
+    {
+      "from": "ruleset-engine",
+      "rel": "uses",
+      "to": "default-ruleset"
+    },
+    {
+      "from": "storage-obfuscation",
+      "rel": "uses",
+      "to": "address-normalization"
+    },
+    {
+      "from": "storage-obfuscation",
+      "rel": "uses",
+      "to": "crypto-hierarchy"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+# Local reference and planning drafts (do not push)
+imcrypt/
+command-list.md
+storage.md
+
+# Go binaries and build outputs
+vp
+vp.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+bin/
+dist/
+build/
+
+# Compiled local helper binaries (keep .agk source and graph tracked)
+.agk/agk
+.agk/agk.exe
+
+# Local VoidPass store and export files
+*.vpdb
+*.voidpass
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
