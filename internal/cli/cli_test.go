@@ -365,7 +365,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	dir := t.TempDir()
 	storeA := filepath.Join(dir, "storeA")
 	storeB := filepath.Join(dir, "storeB")
-	expFile := filepath.Join(dir, "backup")
+	expFile := filepath.Join(dir, "backup.vp")
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	a1, _, _, _, _ := newTestApp(t, storeA, "master", now)
@@ -478,17 +478,17 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("unexpected import --help output: out=%q err=%q", outHelp.String(), errHelp.String())
 	}
 
-	// Verify vp export with nested relative nonexistent path creates dirs and never dumps binary to stdout.
-	nestedExp := filepath.Join(dir, "newdir", "sub", "backup")
+	// Verify vp export with extensionless path treats it as a directory and writes vpstore inside.
+	nestedDir := filepath.Join(dir, "newdir", "sub")
 	aExpNested, outExpNested, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := aExpNested.Run([]string{"export", "-o", nestedExp}); err != nil {
+	if err := aExpNested.Run([]string{"export", "-o", nestedDir}); err != nil {
 		t.Fatalf("nested export failed: %v", err)
 	}
 	if outExpNested.Len() != 0 {
 		t.Fatalf("export must never dump binary to stdout, got %d bytes", outExpNested.Len())
 	}
-	if _, err := os.Stat(nestedExp); err != nil {
-		t.Fatalf("expected nested export file to exist: %v", err)
+	if _, err := os.Stat(filepath.Join(nestedDir, "vpstore")); err != nil {
+		t.Fatalf("expected nested export file vpstore to exist: %v", err)
 	}
 
 	// Verify vp store calls OpenInExplorer with the active store path.

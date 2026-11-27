@@ -30,17 +30,34 @@ func expandHome(p string) (string, error) {
 	return filepath.Join(home, p[2:]), nil
 }
 
+// hasFileExtension reports whether base has a non-empty file extension
+// (excluding dotfiles like ".backups" or trailing dots like "foo.").
+func hasFileExtension(base string) bool {
+	if base == "" || base == "." || base == ".." {
+		return false
+	}
+	dot := strings.LastIndexByte(base, '.')
+	return dot > 0 && dot < len(base)-1
+}
+
 // resolveOutputPath validates rawPath (supporting relative paths, leading ~,
 // and automatic parent directory creation), rejects invalid OS filenames and
 // off-limits system paths, and returns the clean target file path.
-// If rawPath is empty, defaultName in the current working directory is used.
+// When rawPath is empty, defaultName is placed directly in the current working
+// directory. Any non-empty path without a file extension is treated as a
+// directory containing defaultName.
 func resolveOutputPath(rawPath, defaultName, protectedStorePath string) (string, error) {
 	p := strings.TrimSpace(rawPath)
-	if p == "" {
-		p = defaultName
-	}
 	if strings.ContainsRune(p, 0) {
 		return "", fmt.Errorf("invalid output path %q", rawPath)
+	}
+
+	if p == "" {
+		abs, err := filepath.Abs(defaultName)
+		if err != nil {
+			return "", fmt.Errorf("resolve output path: %w", err)
+		}
+		return finalizeOutputPath(abs, protectedStorePath)
 	}
 
 	var err error
@@ -56,18 +73,23 @@ func resolveOutputPath(rawPath, defaultName, protectedStorePath string) (string,
 		return "", fmt.Errorf("invalid output path %q: %w", rawPath, err)
 	}
 
-	// If target is an existing directory or explicitly ends with a path separator,
-	// place defaultName inside that directory.
-	if trailingSep {
-		abs = filepath.Join(abs, defaultName)
-	} else if info, err := os.Stat(abs); err == nil && info.IsDir() {
+	isDirTarget := trailingSep || !hasFileExtension(filepath.Base(abs))
+	if !isDirTarget {
+		if info, err := os.Stat(abs); err == nil && info.IsDir() {
+			isDirTarget = true
+		}
+	}
+	if isDirTarget {
 		abs = filepath.Join(abs, defaultName)
 	}
 
+	return finalizeOutputPath(abs, protectedStorePath)
+}
+
+func finalizeOutputPath(abs, protectedStorePath string) (string, error) {
 	if err := validatePathForOS(abs, runtime.GOOS); err != nil {
 		return "", err
 	}
-
 	if protectedStorePath != "" {
 		if storeAbs, err := filepath.Abs(protectedStorePath); err == nil {
 			if samePath(abs, storeAbs, runtime.GOOS) {
@@ -75,7 +97,6 @@ func resolveOutputPath(rawPath, defaultName, protectedStorePath string) (string,
 			}
 		}
 	}
-
 	return abs, nil
 }
 
@@ -143,12 +164,33 @@ func samePath(a, b, goos string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
+// ensureParentDir creates dir and any missing parents, returning a clear error
+// if an existing regular file blocks directory creation.
+func ensureParentDir(dir string) error {
+	for cur := filepath.Clean(dir); ; cur = filepath.Dir(cur) {
+		if info, err := os.Stat(cur); err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("cannot create directory %q: a file already exists at %q", dir, cur)
+			}
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create directory %q: %w", dir, err)
+	}
+	return nil
+}
+
 // writeFileAtomic creates missing parent directories and writes data via a
 // temporary file + rename so partial exports are never left behind.
 func writeFileAtomic(targetPath string, data []byte) error {
 	dir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create directory %q: %w", dir, err)
+	if err := ensureParentDir(dir); err != nil {
+		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".vp-export-*")
 	if err != nil {

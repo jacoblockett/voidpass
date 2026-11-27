@@ -172,7 +172,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; when -o is omitted, writes to CWD (./voidpass-export or ./voidpass-rulesets). resolveOutputPath + writeFileAtomic support relative paths, ~ expansion, existing directory targets, automatic parent directory creation, OS path/reserved-name/system-directory validation (Windows CON/NUL/COM/LPT, illegal chars, trailing space/dot, SystemRoot; Unix /proc,/sys,/dev), and active-store overwrite protection. Full export is a re-shuffled, chaff-mutated VPDB snapshot; selective export includes requested sites + referenced rulesets + fresh chaff; --rulesets-only exports rulesets alone.",
+      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; default filename is 'vpstore' placed directly in CWD (./vpstore) when -o is omitted. Any -o path without a file extension is treated as a directory (creating missing directories automatically and writing vpstore inside); paths with a real file extension (excluding dotfiles/trailing dots) name the target file directly. ensureParentDir reports a clear error if an existing regular file blocks directory creation. OS path validation blocks reserved Windows names, illegal chars, trailing space/dot, system roots, and active-store overwrite.",
       "keywords": [
         "atomic-write",
         "backup",
@@ -190,7 +190,7 @@
         "internal/cli/commands_transfer.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T17:39:32Z"
+      "updated_at": "2026-11-27T18:14:32Z"
     },
     "project-overview": {
       "id": "project-overview",

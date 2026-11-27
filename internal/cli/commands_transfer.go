@@ -19,11 +19,11 @@ func (a *App) cmdExport(args []string) error {
 		outFile      string
 		rulesetsOnly bool
 	)
-	fs.StringVarP(&outFile, "out", "o", "", "output file path (defaults to ./voidpass-export)")
+	fs.StringVarP(&outFile, "out", "o", "", "output directory or file path (defaults to ./vpstore)")
 	fs.BoolVar(&rulesetsOnly, "rulesets-only", false, "export only named ruleset definitions")
 	a.configureFlagSet(
 		fs,
-		"vp export [address...] [-o <file>] [--rulesets-only]",
+		"vp export [address...] [-o <path>] [--rulesets-only]",
 		"Export your local store, selected site profiles, or rulesets to a portable binary file.",
 		[]argDoc{
 			{Name: "address...", Desc: "Optional site addresses to selectively export (defaults to full store)."},
@@ -42,11 +42,7 @@ func (a *App) cmdExport(args []string) error {
 		return noticef("no local store found to export")
 	}
 
-	defaultName := "voidpass-export"
-	if rulesetsOnly {
-		defaultName = "voidpass-rulesets"
-	}
-	targetPath, err := resolveOutputPath(outFile, defaultName, storePath)
+	targetPath, err := resolveOutputPath(outFile, "vpstore", storePath)
 	if err != nil {
 		return err
 	}

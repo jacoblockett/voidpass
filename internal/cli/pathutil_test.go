@@ -18,40 +18,53 @@ func TestResolveOutputPathAndAtomicWrite(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(origWD) })
 
-	// Empty path defaults to CWD/voidpass-export.
-	gotDefault, err := resolveOutputPath("", "voidpass-export", "")
+	// Empty path defaults directly to CWD/vpstore.
+	gotDefault, err := resolveOutputPath("", "vpstore", "")
 	if err != nil {
 		t.Fatalf("resolveOutputPath default failed: %v", err)
 	}
-	wantDefault := filepath.Join(dir, "voidpass-export")
+	wantDefault := filepath.Join(dir, "vpstore")
 	if !samePath(gotDefault, wantDefault, runtime.GOOS) {
 		t.Fatalf("default path = %q, want %q", gotDefault, wantDefault)
 	}
 
-	// Relative nested nonexistent directory path is resolved and auto-created on write.
-	nested, err := resolveOutputPath(filepath.Join("nested", "sub", "mybackup"), "voidpass-export", "")
+	// Extensionless path is treated as a directory containing vpstore.
+	nestedDirTarget, err := resolveOutputPath(filepath.Join("orange", "gray"), "vpstore", "")
 	if err != nil {
-		t.Fatalf("resolveOutputPath nested failed: %v", err)
+		t.Fatalf("resolveOutputPath nested dir failed: %v", err)
 	}
-	if err := writeFileAtomic(nested, []byte("hello-vp")); err != nil {
+	wantNested := filepath.Join(dir, "orange", "gray", "vpstore")
+	if !samePath(nestedDirTarget, wantNested, runtime.GOOS) {
+		t.Fatalf("nested dir path = %q, want %q", nestedDirTarget, wantNested)
+	}
+	if err := writeFileAtomic(nestedDirTarget, []byte("hello-vp")); err != nil {
 		t.Fatalf("writeFileAtomic nested failed: %v", err)
 	}
-	data, err := os.ReadFile(nested)
+	data, err := os.ReadFile(nestedDirTarget)
 	if err != nil || string(data) != "hello-vp" {
 		t.Fatalf("read back nested export failed: data=%q err=%v", string(data), err)
 	}
 
-	// Existing directory target places defaultName inside it.
-	subDir := filepath.Join(dir, "existingdir")
-	_ = os.MkdirAll(subDir, 0o700)
-	gotDir, err := resolveOutputPath(subDir, "voidpass-export", "")
-	if err != nil || !samePath(gotDir, filepath.Join(subDir, "voidpass-export"), runtime.GOOS) {
-		t.Fatalf("dir target = %q err=%v", gotDir, err)
+	// Path with an extension is treated as a file path (auto-creating missing parents).
+	extTarget, err := resolveOutputPath(filepath.Join("custom", "backup.vp"), "vpstore", "")
+	if err != nil {
+		t.Fatalf("resolveOutputPath ext file failed: %v", err)
+	}
+	wantExt := filepath.Join(dir, "custom", "backup.vp")
+	if !samePath(extTarget, wantExt, runtime.GOOS) {
+		t.Fatalf("ext file path = %q, want %q", extTarget, wantExt)
+	}
+
+	// Existing regular file blocking a parent directory returns a clear error.
+	blockingFile := filepath.Join(dir, "blocker")
+	_ = os.WriteFile(blockingFile, []byte("x"), 0o600)
+	if err := writeFileAtomic(filepath.Join(blockingFile, "sub", "vpstore"), []byte("y")); err == nil {
+		t.Fatalf("expected clear error when a file blocks parent directory creation")
 	}
 
 	// Overwriting the active store path is rejected.
-	activeStore := filepath.Join(dir, "store")
-	if _, err := resolveOutputPath(activeStore, "voidpass-export", activeStore); err == nil {
+	activeStore := filepath.Join(dir, "store.vp")
+	if _, err := resolveOutputPath(activeStore, "vpstore", activeStore); err == nil {
 		t.Fatalf("expected error when export overwrites active store")
 	}
 }

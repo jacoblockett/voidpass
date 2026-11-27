@@ -107,14 +107,15 @@ If `update site` changes anything that can affect password generation (username,
 ## Export, Import & Store
 
 ```text
-vp export [address...] [-o <file>] [--rulesets-only]
+vp export [address...] [-o <path>] [--rulesets-only]
 vp import <file> [--overwrite]
 vp store
 ```
 
-- `vp export` saves a full export to `./voidpass-export` in your current directory when `-o` is omitted (missing parent directories for `-o` are created automatically).
-- `vp export example.com other.com -o backups/subset` exports only those sites, padded with fresh chaff.
-- `vp export --rulesets-only` exports only named rulesets (defaults to `./voidpass-rulesets`).
+- `vp export` saves a full export to `./vpstore` in your current directory when `-o` is omitted.
+- Any `-o` path without a file extension is treated as a directory (creating missing directories automatically and writing `vpstore` inside). Provide a file extension (e.g. `-o backups/work.vp`) to choose a custom filename.
+- `vp export example.com other.com -o backups` exports only those sites to `./backups/vpstore`, padded with fresh chaff.
+- `vp export --rulesets-only` exports only named rulesets to `./vpstore`.
 - `vp import <file>` merges rows by keeping newer rotations, and prompts on ruleset conflicts unless `--overwrite` is passed.
 - `vp store` opens your local store location in the system file explorer.
 

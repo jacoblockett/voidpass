@@ -17,7 +17,7 @@ vp export example.com corp.example.com -o work
 vp export --rulesets-only -o rulesets
 ```
 
-Omit `-o` to save to `./voidpass-export` (or `./voidpass-rulesets` with `--rulesets-only`) in your current working directory. Relative paths and missing parent directories are supported automatically.
+Omit `-o` to save directly to `./vpstore` in your current working directory. Any `-o` path without a file extension is treated as a directory (creating missing directories and writing `vpstore` inside); include a file extension to set a custom filename.
 
 Run `vp store` to open your local store in the system file explorer.
 
