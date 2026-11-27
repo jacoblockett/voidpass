@@ -5,7 +5,7 @@
 ## Stateless vs. Local State
 
 - **Stateless (default):** Running `vp example.com` (or `vp example.com admin`) prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.
-- **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a note, recovery code, TOTP seed, or expiry never changes an unrotated site's password.
+- **Local site profiles (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a profile name, note, recovery code, TOTP seed, or expiry never changes an unrotated site's password.
 
 ## Multiple Site Profiles
 

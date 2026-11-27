@@ -28,7 +28,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,picker,prompts,site_editor,ruleset_editor}.go. Root menu includes Generate password, Generate quick password, Generate TOTP, Manage sites, Manage rulesets, Manage store (with Open in explorer at bottom). Every subcommand configures full help (Usage, summary, Arguments, Flags) via configureFlagSet in help.go and App.Run suppresses pflag.ErrHelp cleanly (exit 0). Added vp store to open ~/.voidpass/store in system file explorer (explorer /select on Windows, open -R on macOS, xdg-open on Linux). pickerModel in picker.go deduplicates SiteEditor and RulesetEditor Bubble Tea menus. All info output auto-aligned via writeAlignedKV.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,picker,prompts,site_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals (never aborting on invalid quick-gen length, export path, import file, ruleset name, address, or TOTP). Terminology uses 'site profile' everywhere (no 'recipe'). Relay messages use normalize.RelayLabel: 'site profile \u003caddr\u003e (\u003cname\u003e) [\u003cuser\u003e/\u003cemail\u003e]' when backed by a profile, or '\u003caddr\u003e [\u003ccred\u003e]' when stateless. --rotate prints 'Password for \u003crelay\u003e has been rotated.' first before clipboard/output notices. Root vp --help opens with 'Learn more about each command by typing ...' and uses [profile|username|email] consistently; every subcommand has full Usage/Arguments/Flags via configureFlagSet and suppresses pflag.ErrHelp.",
       "keywords": [
         "account",
         "aligned-output",
@@ -67,7 +67,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T17:39:32Z"
+      "updated_at": "2026-11-27T22:19:00Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",

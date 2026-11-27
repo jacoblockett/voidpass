@@ -50,8 +50,8 @@ func (p *testPrompter) RootAction() (string, error) {
 	}
 	return "derive", nil
 }
-func (p *testPrompter) Address(string) (string, error)       { return "example.com", nil }
-func (p *testPrompter) Input(string, bool) (string, error)   { return "", nil }
+func (p *testPrompter) Address(string) (string, error)               { return "example.com", nil }
+func (p *testPrompter) Input(string, func(string) error) (string, error) { return "", nil }
 func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
 	p.selectCalls = append(p.selectCalls, title)
@@ -229,13 +229,16 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected saved password LegacyPass!99, got %q", strings.TrimSpace(outSaved.String()))
 	}
 
-	aRot, outRot, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
+	aRot, outRot, errRot, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aRot.Run([]string{"example.com", "admin", "--rotate", "-p"}); err != nil {
 		t.Fatal(err)
 	}
 	pwRotated := strings.TrimSpace(outRot.String())
 	if pwRotated == "LegacyPass!99" || pwRotated == pwAdmin || len(pwRotated) != 12 {
 		t.Fatalf("expected fresh 12-char derived password after rotate, got %q", pwRotated)
+	}
+	if !strings.Contains(errRot.String(), "Password for site profile example.com [admin/admin@example.com] has been rotated.") {
+		t.Fatalf("expected rotation confirmation notice, got %q", errRot.String())
 	}
 
 	// 8. Site-first multi-account discovery: create second account by email under example.com,

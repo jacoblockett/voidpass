@@ -71,15 +71,18 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			name, err = a.Prompter.Input("What would you like to name this ruleset?", true)
+			name, err = a.Prompter.Input("What would you like to name this ruleset?", func(s string) error {
+				n := strings.TrimSpace(s)
+				if err := validateRulesetName(n); err != nil {
+					return err
+				}
+				if _, exists := st.Rulesets[n]; exists {
+					return fmt.Errorf("ruleset %q already exists", n)
+				}
+				return nil
+			})
 			if err != nil {
 				return err
-			}
-			if err := validateRulesetName(name); err != nil {
-				return err
-			}
-			if _, exists := st.Rulesets[name]; exists {
-				return fmt.Errorf("ruleset %q already exists", name)
 			}
 			step = 1
 

@@ -142,7 +142,7 @@ func (a *App) cmdCreateSite(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawAddr, positionalAcct, err = a.promptSiteAddress(nil, "Which site would you like to create a recipe for?")
+			rawAddr, positionalAcct, err = a.promptSiteAddress(nil, "Which site would you like to create a profile for?")
 			if err != nil {
 				return err
 			}

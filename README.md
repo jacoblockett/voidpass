@@ -2,7 +2,7 @@
 
 VoidPass (`vp`) is a cross-platform, semi-stateless command-line password manager written in Go.
 
-It derives passwords on the fly from your master password, site address, and optional username or email without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local recipe in `~/.voidpass/store`.
+It derives passwords on the fly from your master password, site address, and optional username or email without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (profile name, username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local site profile in `~/.voidpass/store`.
 
 ## Features
 

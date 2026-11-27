@@ -196,11 +196,55 @@ func ProfileLabel(name, username, email string) string {
 }
 
 // DisplayLabel formats a site address and optional primary identifier for
-// status messages such as clipboard copy notices.
+// notices and error messages.
 func DisplayLabel(normalizedAddr, primary string) string {
 	p := Account(primary)
 	if p == "" {
 		return normalizedAddr
 	}
 	return normalizedAddr + " (" + p + ")"
+}
+
+// RelayLabel formats the consistent target label used in copy and rotation
+// confirmation messages:
+//   - With site profile: "site profile <addr> (<name>) [<user>/<email>]"
+//   - Without site profile: "<addr> [<cred>]" (or bare "<addr>")
+func RelayLabel(normalizedAddr string, hasProfile bool, name, username, email, statelessCred string) string {
+	var b strings.Builder
+	if hasProfile {
+		b.WriteString("site profile ")
+		b.WriteString(normalizedAddr)
+		if n := Account(name); n != "" {
+			b.WriteString(" (")
+			b.WriteString(n)
+			b.WriteByte(')')
+		}
+		u := Account(username)
+		m := Account(email)
+		switch {
+		case u != "" && m != "":
+			b.WriteString(" [")
+			b.WriteString(u)
+			b.WriteByte('/')
+			b.WriteString(m)
+			b.WriteByte(']')
+		case u != "":
+			b.WriteString(" [")
+			b.WriteString(u)
+			b.WriteByte(']')
+		case m != "":
+			b.WriteString(" [")
+			b.WriteString(m)
+			b.WriteByte(']')
+		}
+		return b.String()
+	}
+
+	b.WriteString(normalizedAddr)
+	if c := Account(statelessCred); c != "" {
+		b.WriteString(" [")
+		b.WriteString(c)
+		b.WriteByte(']')
+	}
+	return b.String()
 }

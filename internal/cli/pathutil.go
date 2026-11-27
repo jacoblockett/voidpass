@@ -164,9 +164,8 @@ func samePath(a, b, goos string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// ensureParentDir creates dir and any missing parents, returning a clear error
-// if an existing regular file blocks directory creation.
-func ensureParentDir(dir string) error {
+// checkParentNotBlocked verifies no existing regular file blocks creation of dir.
+func checkParentNotBlocked(dir string) error {
 	for cur := filepath.Clean(dir); ; cur = filepath.Dir(cur) {
 		if info, err := os.Stat(cur); err == nil {
 			if !info.IsDir() {
@@ -178,6 +177,15 @@ func ensureParentDir(dir string) error {
 		if parent == cur {
 			break
 		}
+	}
+	return nil
+}
+
+// ensureParentDir creates dir and any missing parents, returning a clear error
+// if an existing regular file blocks directory creation.
+func ensureParentDir(dir string) error {
+	if err := checkParentNotBlocked(dir); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create directory %q: %w", dir, err)

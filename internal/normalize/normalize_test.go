@@ -85,4 +85,40 @@ func TestCredentialSeedProfileLabelAndRowKey(t *testing.T) {
 	if got := ProfileLabel("Router", "", ""); got != "Router" {
 		t.Fatalf("ProfileLabel = %q", got)
 	}
+
+	// RelayLabel formats with and without site profile data.
+	relayCases := []struct {
+		got  string
+		want string
+	}{
+		{
+			RelayLabel("github.com", true, "company", "johns", "josm@company.com", ""),
+			"site profile github.com (company) [johns/josm@company.com]",
+		},
+		{
+			RelayLabel("github.com", true, "", "johns", "josm@company.com", ""),
+			"site profile github.com [johns/josm@company.com]",
+		},
+		{
+			RelayLabel("github.com", true, "company", "", "josm@company.com", ""),
+			"site profile github.com (company) [josm@company.com]",
+		},
+		{
+			RelayLabel("github.com", true, "company", "", "", ""),
+			"site profile github.com (company)",
+		},
+		{
+			RelayLabel("github.com", false, "", "", "", "johns"),
+			"github.com [johns]",
+		},
+		{
+			RelayLabel("github.com", false, "", "", "", ""),
+			"github.com",
+		},
+	}
+	for _, tc := range relayCases {
+		if tc.got != tc.want {
+			t.Fatalf("RelayLabel = %q, want %q", tc.got, tc.want)
+		}
+	}
 }

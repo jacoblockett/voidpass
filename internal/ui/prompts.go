@@ -33,7 +33,7 @@ type Prompter interface {
 	Secret(title, description string) (string, error)
 	RootAction() (string, error)
 	Address(title string) (string, error)
-	Input(title string, required bool) (string, error)
+	Input(title string, validate func(string) error) (string, error)
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
 	MultiSelect(title string, options []string) ([]string, error)
@@ -171,19 +171,14 @@ func (p *HuhPrompter) Address(title string) (string, error) {
 	return strings.TrimSpace(addr), nil
 }
 
-func (p *HuhPrompter) Input(title string, required bool) (string, error) {
+func (p *HuhPrompter) Input(title string, validate func(string) error) (string, error) {
 	if !p.IsInteractive() {
 		return "", fmt.Errorf("missing required input: %s", title)
 	}
 	var val string
 	field := huh.NewInput().Title(title).Value(&val)
-	if required {
-		field = field.Validate(func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return errors.New("value is required")
-			}
-			return nil
-		})
+	if validate != nil {
+		field = field.Validate(validate)
 	}
 	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err

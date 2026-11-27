@@ -81,7 +81,31 @@ func (a *App) cmdImport(args []string) error {
 	} else {
 		a.setBackEnabled(a.backDepth > 0)
 		var err error
-		inFile, err = a.Prompter.Input("Which export file would you like to import?", true)
+		inFile, err = a.Prompter.Input("Which export file would you like to import?", func(s string) error {
+			t := strings.TrimSpace(s)
+			if t == "" {
+				return fmt.Errorf("enter an export file path")
+			}
+			expanded, err := expandHome(t)
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(expanded)
+			if err != nil {
+				return fmt.Errorf("file %q not found", t)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("%q is a directory, not an export file", t)
+			}
+			raw, err := os.ReadFile(expanded)
+			if err != nil {
+				return fmt.Errorf("cannot read %q: %v", t, err)
+			}
+			if _, err := store.Decode(raw); err != nil {
+				return fmt.Errorf("%q is not a valid VoidPass export file", t)
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}

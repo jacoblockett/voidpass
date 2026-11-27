@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -265,7 +267,17 @@ func (a *App) runInteractiveRulesetMenu() error {
 
 func (a *App) runInteractiveQuickGen() error {
 	a.setBackEnabled(a.backDepth > 0)
-	lengthStr, err := a.Prompter.Input("What length of password would you like to generate?", false)
+	lengthStr, err := a.Prompter.Input("What length of password would you like to generate?", func(s string) error {
+		t := strings.TrimSpace(s)
+		if t == "" {
+			return nil
+		}
+		n, err := strconv.Atoi(t)
+		if err != nil || n < 1 {
+			return errors.New("enter a whole number >= 1")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -290,8 +302,15 @@ func (a *App) runInteractiveStoreMenu() error {
 		pop := a.pushBackDepth()
 		switch choice {
 		case "Export store":
+			storePath, _ := a.storePath()
 			a.setBackEnabled(true)
-			out, pErr := a.Prompter.Input("Where would you like to save the export?", false)
+			out, pErr := a.Prompter.Input("Where would you like to save the export?", func(s string) error {
+				target, err := resolveOutputPath(s, "vpstore", storePath)
+				if err != nil {
+					return err
+				}
+				return checkParentNotBlocked(filepath.Dir(target))
+			})
 			if pErr != nil {
 				err = pErr
 			} else if out != "" {

@@ -334,6 +334,7 @@ func (a *App) cmdDerive(args []string) error {
 	}
 
 	label := normalize.DisplayLabel(normAddr, primaryID)
+	relayLabel := normalize.RelayLabel(normAddr, siteExists, payload.Name, payload.Username, payload.Email, explicitAccount)
 
 	// Covertly create or update state on --rotate or --expires.
 	if needsStateWrite {
@@ -390,6 +391,7 @@ func (a *App) cmdDerive(args []string) error {
 			Ruleset:   boundRuleset,
 		}
 		siteExists = true
+		relayLabel = normalize.RelayLabel(normAddr, true, payload.Name, payload.Username, payload.Email, explicitAccount)
 	}
 
 	if showInfo {
@@ -402,9 +404,13 @@ func (a *App) cmdDerive(args []string) error {
 
 	if pullCount > 0 {
 		if !siteExists {
-			return noticef("no local recipe stored for %s", label)
+			return noticef("no site profile stored for %s", label)
 		}
-		return a.handleFieldPull(label, payload, getUsername, getEmail, getNote, getRecovery, getTOTP, printOut)
+		return a.handleFieldPull(relayLabel, payload, getUsername, getEmail, getNote, getRecovery, getTOTP, printOut)
+	}
+
+	if rotate {
+		fmt.Fprintf(a.Stderr, "Password for %s has been rotated.\n", relayLabel)
 	}
 
 	// Non-blocking expiration check.
@@ -419,7 +425,7 @@ func (a *App) cmdDerive(args []string) error {
 				if primaryID != "" {
 					rotateHint = normAddr + " " + primaryID
 				}
-				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", label, overdue, rotateHint))
+				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", relayLabel, overdue, rotateHint))
 			}
 		}
 	}
@@ -435,7 +441,7 @@ func (a *App) cmdDerive(args []string) error {
 		}
 	}
 
-	return a.deliverSecret("Password", label, password, "", printOut)
+	return a.deliverSecret("Password", relayLabel, password, "", printOut)
 }
 
 func (a *App) handleFieldPull(label string, payload crypto.EnvelopePayload, getU, getM, getN, getC, getT, printOut bool) error {
