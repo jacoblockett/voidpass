@@ -39,7 +39,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		name = strings.TrimSpace(fs.Arg(0))
 	} else {
 		var err error
-		name, err = a.Prompter.Input("What would you like to name this ruleset?", "legacy-bank", true)
+		name, err = a.Prompter.Input("What would you like to name this ruleset?", true)
 		if err != nil {
 			return err
 		}

@@ -15,26 +15,43 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const defaultProfileChoice = "Default (no profile)"
+const unnamedStatelessChoice = "No account (stateless)"
 
-// resolveSiteSelection resolves a site row using either an explicit profile or
-// site-first encrypted SiteTag discovery (prompting only when multiple profiles exist).
-func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, normAddr, explicitProfile string, allowDefaultFallback bool) (string, *store.Row, crypto.EnvelopePayload, bool, error) {
+// resolveSiteSelection resolves a site row using either an explicit username/email
+// argument or site-first encrypted SiteTag discovery (prompting only when
+// multiple accounts exist for the site).
+func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, normAddr, explicitAccount string, allowUnnamedFallback bool) (string, *store.Row, crypto.EnvelopePayload, bool, error) {
 	if st == nil || keys == nil {
-		return explicitProfile, nil, crypto.EnvelopePayload{}, false, nil
+		return explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
 	}
 
-	if explicitProfile != "" {
-		key := normalize.Key(normAddr, explicitProfile)
+	if explicitAccount != "" {
+		key := normalize.Key(normAddr, explicitAccount)
 		lid := keys.LookupID(key)
 		row, payload, found, err := st.ReadSite(keys, lid)
 		if err != nil {
 			if errors.Is(err, crypto.ErrEnvelopeAuth) {
-				return explicitProfile, nil, crypto.EnvelopePayload{}, true, fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normalize.DisplayLabel(normAddr, explicitProfile))
+				return explicitAccount, nil, crypto.EnvelopePayload{}, true, fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normalize.DisplayLabel(normAddr, explicitAccount))
 			}
-			return explicitProfile, nil, crypto.EnvelopePayload{}, true, err
+			return explicitAccount, nil, crypto.EnvelopePayload{}, true, err
 		}
-		return explicitProfile, row, payload, found, nil
+		if found {
+			seed := normalize.AccountSeed(payload.Username, payload.Email)
+			if seed == "" {
+				seed = explicitAccount
+			}
+			return seed, row, payload, true, nil
+		}
+
+		// Secondary lookup via encrypted SiteTag so passing email still matches a
+		// site keyed by username (and vice versa).
+		for _, m := range st.FindSitesByAddress(keys, normAddr) {
+			if m.Payload.Username == explicitAccount || m.Payload.Email == explicitAccount {
+				r := m.Row
+				return normalize.AccountSeed(m.Payload.Username, m.Payload.Email), &r, m.Payload, true, nil
+			}
+		}
+		return explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
 	}
 
 	matches := st.FindSitesByAddress(keys, normAddr)
@@ -42,55 +59,46 @@ func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, norm
 		return "", nil, crypto.EnvelopePayload{}, false, nil
 	}
 
-	// Single match: if it's the default profile (or we don't need a stateless fallback), use it directly.
 	if len(matches) == 1 {
 		m := matches[0]
-		if m.Payload.Profile == "" || !allowDefaultFallback || !a.Prompter.IsInteractive() {
+		seed := normalize.AccountSeed(m.Payload.Username, m.Payload.Email)
+		if seed == "" || !allowUnnamedFallback || !a.Prompter.IsInteractive() {
 			row := m.Row
-			return m.Payload.Profile, &row, m.Payload, true, nil
+			return seed, &row, m.Payload, true, nil
 		}
-		// Only a named profile exists during password derivation in interactive mode:
-		// let the user pick it or fall back to default stateless derivation.
+		acctLabel := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
 		choice, err := a.Prompter.Select(
-			fmt.Sprintf("Found profile %q for %s. Which profile would you like to use?", m.Payload.Profile, normAddr),
-			[]string{m.Payload.Profile, defaultProfileChoice},
+			fmt.Sprintf("Found account %q for %s. Which account would you like to use?", acctLabel, normAddr),
+			[]string{acctLabel, unnamedStatelessChoice},
 		)
 		if err != nil {
 			return "", nil, crypto.EnvelopePayload{}, false, err
 		}
-		if choice == defaultProfileChoice {
+		if choice == unnamedStatelessChoice {
 			return "", nil, crypto.EnvelopePayload{}, false, nil
 		}
 		row := m.Row
-		return m.Payload.Profile, &row, m.Payload, true, nil
+		return seed, &row, m.Payload, true, nil
 	}
 
-	// Multiple profiles exist for this site: prompt the user to choose one.
 	if !a.Prompter.IsInteractive() {
 		names := make([]string, len(matches))
 		for i, m := range matches {
-			if m.Payload.Profile == "" {
-				names[i] = "(default)"
-			} else {
-				names[i] = m.Payload.Profile
-			}
+			names[i] = normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
 		}
-		return "", nil, crypto.EnvelopePayload{}, false, noticef("multiple profiles exist for %s (%s); specify one on the command line", normAddr, strings.Join(names, ", "))
+		return "", nil, crypto.EnvelopePayload{}, false, noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
 	}
 
 	options := make([]string, 0, len(matches))
 	byOption := make(map[string]store.SiteMatch, len(matches))
 	for _, m := range matches {
-		opt := m.Payload.Profile
-		if opt == "" {
-			opt = defaultProfileChoice
-		}
+		opt := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
 		options = append(options, opt)
 		byOption[opt] = m
 	}
 
 	choice, err := a.Prompter.Select(
-		fmt.Sprintf("Multiple profiles exist for %s. Which profile would you like to use?", normAddr),
+		fmt.Sprintf("Multiple accounts exist for %s. Which account would you like to use?", normAddr),
 		options,
 	)
 	if err != nil {
@@ -98,7 +106,39 @@ func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, norm
 	}
 	chosen := byOption[choice]
 	row := chosen.Row
-	return chosen.Payload.Profile, &row, chosen.Payload, true, nil
+	return normalize.AccountSeed(chosen.Payload.Username, chosen.Payload.Email), &row, chosen.Payload, true, nil
+}
+
+func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, accountSeed, rulesetOverride string, row *store.Row, payload crypto.EnvelopePayload, siteExists bool) (string, error) {
+	activeRule := ruleset.DefaultRuleset()
+	activeRuleName := ""
+	if rulesetOverride != "" {
+		activeRuleName = rulesetOverride
+	} else if siteExists && row != nil && row.Ruleset != "" {
+		activeRuleName = row.Ruleset
+	}
+	if activeRuleName != "" {
+		if st == nil {
+			return "", fmt.Errorf("ruleset %q not found (no local store initialized)", activeRuleName)
+		}
+		r, ok := st.Rulesets[activeRuleName]
+		if !ok {
+			return "", fmt.Errorf("ruleset %q not found", activeRuleName)
+		}
+		activeRule = r
+	}
+
+	var rotSaltSlice []byte
+	if siteExists && row != nil && payload.Rotated {
+		rotSaltSlice = row.RotSalt[:]
+	}
+
+	key := normalize.Key(normAddr, accountSeed)
+	seed, err := crypto.DerivePasswordSeed(masterPW, key, rotSaltSlice, activeRule.CanonicalString())
+	if err != nil {
+		return "", err
+	}
+	return ruleset.GenerateDeterministic(activeRule, seed, nil)
 }
 
 func (a *App) cmdDerive(args []string) error {
@@ -136,7 +176,7 @@ func (a *App) cmdDerive(args []string) error {
 	rotate = rotate || rotAlias
 
 	pos := fs.Args()
-	var rawAddr, explicitProfile string
+	var rawAddr, explicitAccount string
 	if len(pos) >= 1 {
 		rawAddr = pos[0]
 	} else {
@@ -147,7 +187,7 @@ func (a *App) cmdDerive(args []string) error {
 		}
 	}
 	if len(pos) >= 2 {
-		explicitProfile = normalize.Profile(pos[1])
+		explicitAccount = normalize.Account(pos[1])
 	}
 
 	normAddr, err := normalize.Address(rawAddr)
@@ -175,7 +215,7 @@ func (a *App) cmdDerive(args []string) error {
 		storePath   string
 		storeExists bool
 		keys        *crypto.StoreKeys
-		profile     = explicitProfile
+		accountSeed = explicitAccount
 		siteRow     *store.Row
 		payload     crypto.EnvelopePayload
 		siteExists  bool
@@ -207,15 +247,15 @@ func (a *App) cmdDerive(args []string) error {
 		}
 		if storeExists {
 			allowDefault := !showInfo && pullCount == 0
-			profile, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitProfile, allowDefault)
+			accountSeed, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, allowDefault)
 			if err != nil {
 				return err
 			}
 		}
 	}
 
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
+	key := normalize.Key(normAddr, accountSeed)
+	label := normalize.DisplayLabel(normAddr, accountSeed)
 
 	// Covertly create or update state on --rotate or --expires.
 	if needsStateWrite {
@@ -234,10 +274,16 @@ func (a *App) cmdDerive(args []string) error {
 				return err
 			}
 			rotatedAt = nowUnix
+			if accountSeed != "" {
+				if strings.Contains(accountSeed, "@") {
+					payload.Email = accountSeed
+				} else {
+					payload.Username = accountSeed
+				}
+			}
 		}
 
 		payload.SiteTag = keys.SiteTag(normAddr)
-		payload.Profile = profile
 
 		if rotate {
 			if err := crypto.RandomBytes(rotSalt[:]); err != nil {
@@ -270,7 +316,7 @@ func (a *App) cmdDerive(args []string) error {
 			fmt.Fprintf(a.Stdout, "Site: %s\nState: stateless (no local recipe stored)\nRuleset: default\n", label)
 			return nil
 		}
-		a.renderSiteInfo(normAddr, profile, siteRow, payload)
+		a.renderSiteInfo(normAddr, accountSeed, siteRow, payload)
 		return nil
 	}
 
@@ -290,8 +336,8 @@ func (a *App) cmdDerive(args []string) error {
 			if now.After(expiresAt) {
 				overdue := duration.FormatAge(now.Sub(expiresAt))
 				rotateHint := normAddr
-				if profile != "" {
-					rotateHint = normAddr + " " + profile
+				if accountSeed != "" {
+					rotateHint = normAddr + " " + accountSeed
 				}
 				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", label, overdue, rotateHint))
 			}
@@ -302,34 +348,7 @@ func (a *App) cmdDerive(args []string) error {
 	if siteExists && payload.SavedPassword != "" {
 		password = payload.SavedPassword
 	} else {
-		activeRule := ruleset.DefaultRuleset()
-		activeRuleName := ""
-		if rulesetOverride != "" {
-			activeRuleName = rulesetOverride
-		} else if siteExists && siteRow.Ruleset != "" {
-			activeRuleName = siteRow.Ruleset
-		}
-		if activeRuleName != "" {
-			if st == nil {
-				return fmt.Errorf("ruleset %q not found (no local store initialized)", activeRuleName)
-			}
-			r, ok := st.Rulesets[activeRuleName]
-			if !ok {
-				return fmt.Errorf("ruleset %q not found", activeRuleName)
-			}
-			activeRule = r
-		}
-
-		var rotSaltSlice []byte
-		if siteExists && payload.Rotated {
-			rotSaltSlice = siteRow.RotSalt[:]
-		}
-
-		seed, err := crypto.DerivePasswordSeed(masterPW, key, rotSaltSlice, activeRule.CanonicalString())
-		if err != nil {
-			return err
-		}
-		password, err = ruleset.GenerateDeterministic(activeRule, seed, nil)
+		password, err = a.derivePasswordForRow(st, masterPW, normAddr, accountSeed, rulesetOverride, siteRow, payload, siteExists)
 		if err != nil {
 			return err
 		}
@@ -422,8 +441,8 @@ func (a *App) deliverSecret(kind, label, value, suffix string, printOut bool) er
 	return nil
 }
 
-func (a *App) renderSiteInfo(normAddr, profile string, row *store.Row, payload crypto.EnvelopePayload) {
-	label := normalize.DisplayLabel(normAddr, profile)
+func (a *App) renderSiteInfo(normAddr, accountSeed string, row *store.Row, payload crypto.EnvelopePayload) {
+	label := normalize.DisplayLabel(normAddr, accountSeed)
 	rsLabel := "default"
 	if row.Ruleset != "" {
 		rsLabel = row.Ruleset
@@ -444,9 +463,9 @@ func (a *App) renderSiteInfo(normAddr, profile string, row *store.Row, payload c
 			expAt := sp.Add(rotatedAt)
 			now := a.now().UTC()
 			if now.After(expAt) {
-				fmt.Fprintf(a.Stdout, "Expires: every %s (EXPIRED %s ago)\n", payload.Expires, duration.FormatAge(now.Sub(expAt)))
+				fmt.Fprintf(a.Stdout, "Expires: every %s (EXPIRED %s ago)\n", sp.LongString(), duration.FormatAge(now.Sub(expAt)))
 			} else {
-				fmt.Fprintf(a.Stdout, "Expires: every %s (in %s)\n", payload.Expires, duration.FormatAge(expAt.Sub(now)))
+				fmt.Fprintf(a.Stdout, "Expires: every %s (in %s)\n", sp.LongString(), duration.FormatAge(expAt.Sub(now)))
 			}
 		} else {
 			fmt.Fprintf(a.Stdout, "Expires: %s\n", payload.Expires)

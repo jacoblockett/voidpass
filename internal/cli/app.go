@@ -243,7 +243,7 @@ func (a *App) runInteractiveStoreMenu() error {
 		}
 		switch choice {
 		case "Export full store":
-			out, pErr := a.Prompter.Input("Where would you like to save the export file?", "backup", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the export file?", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -252,14 +252,14 @@ func (a *App) runInteractiveStoreMenu() error {
 			}
 			err = a.cmdExport([]string{"-o", out})
 		case "Export selected sites":
-			addrsRaw, pErr := a.Prompter.Input("Which sites would you like to export? (comma-separated)", "example.com", true)
+			addrsRaw, pErr := a.Prompter.Input("Which sites would you like to export? (comma-separated)", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
 			if pErr != nil {
 				return pErr
 			}
-			out, pErr := a.Prompter.Input("Where would you like to save the export file?", "subset", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the export file?", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -275,7 +275,7 @@ func (a *App) runInteractiveStoreMenu() error {
 			args = append(args, "-o", out)
 			err = a.cmdExport(args)
 		case "Export rulesets only":
-			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", "rulesets", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -390,7 +390,7 @@ func (a *App) printHelp() {
 	fmt.Fprintln(a.Stdout, `VoidPass (vp) - semi-stateless CLI password manager
 
 Usage:
-  vp <address> [profile] [flags]
+  vp <address> [username|email] [flags]
   vp <command> [args] [flags]
 
 Master password is always requested via masked prompt (or piped via stdin).
@@ -417,10 +417,10 @@ Ruleset Commands:
   vp delete ruleset <name> [--force]  (alias: rm)
 
 Site Commands:
-  vp create site <address> [profile] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
-  vp get site <address> [profile]
-  vp update site <address> [profile] [site flags...] [--append-note] [--clear-*]
-  vp delete site <address> [profile]  (alias: rm)
+  vp create site <address> [username|email] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get site <address> [username|email]
+  vp update site <address> [username|email] [site flags...] [--append-note] [--clear-*]
+  vp delete site <address> [username|email]  (alias: rm)
 
 Portability:
   vp export [address...] [-o file] [--rulesets-only]

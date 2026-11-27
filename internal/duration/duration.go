@@ -50,6 +50,27 @@ func (d Spec) String() string {
 	return strconv.Itoa(d.Value) + d.Unit
 }
 
+// LongString returns a spelled-out human string (e.g. "90 days", "1 month").
+func (d Spec) LongString() string {
+	var name string
+	switch d.Unit {
+	case "d":
+		name = "day"
+	case "w":
+		name = "week"
+	case "mo":
+		name = "month"
+	case "y":
+		name = "year"
+	default:
+		return d.String()
+	}
+	if d.Value != 1 {
+		name += "s"
+	}
+	return fmt.Sprintf("%d %s", d.Value, name)
+}
+
 // Add returns t advanced by this duration using calendar-aware date arithmetic.
 func (d Spec) Add(t time.Time) time.Time {
 	switch d.Unit {

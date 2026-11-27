@@ -5,20 +5,21 @@
 ## Stateless vs. Local State
 
 - **Stateless (default):** Running `vp example.com` (or `vp example.com admin`) prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.
-- **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a username, email, note, or expiry never changes an unrotated site's password.
+- **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a note, recovery code, TOTP seed, or expiry never changes an unrotated site's password.
 
-## Profiles (Recommended)
+## Multiple Accounts (Username or Email)
 
-You can pass an optional case-sensitive `[profile]` (such as a username, email, or label) after the site address:
+You can pass an optional case-sensitive `[username|email]` after the site address:
 
 ```bash
 vp zoom.us studio1
-vp zoom.us studio2
+vp zoom.us studio2@example.com
 ```
 
-- Each profile is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
-- When you save local site data, each `(address, profile)` pair gets its own independent recipe in `~/.voidpass/store`.
-- If you look up a site interactively without specifying a profile, VoidPass only asks which profile to use when multiple profiles are stored for that site.
+- The account identifier is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
+- For stored sites, VoidPass uses `username` as the account seed when set, otherwise `email`. Each `(address, account)` pair gets its own independent recipe in `~/.voidpass/store`.
+- If you look up a site without specifying an account, VoidPass only asks which account to use when multiple accounts are stored for that site.
+- If you update a site's username or email in a way that changes its password seed, VoidPass warns you first and lets you either save the current password to the site, continue (copying the previous password to your clipboard immediately), or cancel.
 
 ## Built-In Default Ruleset
 
@@ -50,4 +51,4 @@ Master passwords are never passed as command-line arguments. VoidPass always pro
 printf '%s' "$MASTER_PASSWORD" | vp example.com admin
 ```
 
-Run bare `vp` (or omit any required argument) to use the interactive menu. Press `Backspace` to go back and `Esc` to exit.
+Run bare `vp` (or omit any required argument) to use the interactive menu. Press `Shift+Tab` to go back, `Del` to clear a highlighted field in the site editor, and `Esc` to exit.

@@ -2,16 +2,16 @@
 
 VoidPass (`vp`) is a cross-platform, semi-stateless command-line password manager written in Go.
 
-It derives passwords on the fly from your master password, site address, and optional profile without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local recipe in `~/.voidpass/store`.
+It derives passwords on the fly from your master password, site address, and optional username or email without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local recipe in `~/.voidpass/store`.
 
 ## Features
 
 - **Stateless by default:** Recover passwords anywhere with just your master password and zero files.
 - **No passwords on disk:** Derived passwords are never stored.
-- **Per-site profiles:** Differentiate multiple accounts on the same site (such as `admin` and `admin1`) with case-sensitive profiles seeded into password derivation.
+- **Multiple accounts per site:** Differentiate multiple accounts on the same site (such as `admin` and `user@example.com`) using your case-sensitive username or email seeded into password derivation.
 - **Custom rulesets:** Reusable rules for exact length, character sets, repetition caps, and minimum/maximum character counts.
 - **Optional encrypted site data:** Store usernames, emails, notes, 2FA recovery codes, and TOTP seeds.
-- **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Backspace` goes back, `Esc` exits).
+- **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Shift+Tab` goes back, `Esc` exits).
 - **Portable export and merge:** Export full stores, selected sites, or rulesets alone, and merge across devices.
 
 ## Install
@@ -42,7 +42,7 @@ Derive a password (VoidPass always prompts for your master password with hidden 
 
 ```bash
 vp example.com
-vp example.com admin          # recommended: include a case-sensitive profile
+vp example.com admin          # optional: include a case-sensitive username or email
 vp example.com admin -p       # print to stdout instead of only copying
 ```
 
@@ -63,7 +63,7 @@ Create a custom ruleset and bind it to a site (applied automatically on future l
 
 ```bash
 vp create ruleset bank -l 16 -c alnum-symbols -a 1:upper -a 1:numeric -b '"\<>' -s 2
-vp create site bank.example.com personal -r bank -u jsmith -m j@example.com
+vp create site bank.example.com -r bank -u jsmith -m j@example.com
 ```
 
 Pull individual site fields, a live TOTP code, or all metadata:

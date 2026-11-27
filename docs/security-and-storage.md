@@ -6,7 +6,7 @@
 
 - **Derived passwords** are never saved to disk, not even encrypted.
 - **Optional saved passwords:** If you explicitly opt in with `--save-password` to store a pre-existing password for a site, VoidPass warns you first, encrypts it inside the site's fixed-size envelope, and deletes it automatically if you later run `--rotate`.
-- **Plaintext site addresses and profiles** are never written to disk. Because sites are indexed with one-way keyed hashes, there is no `vp list sites` command.
+- **Plaintext site addresses** are never written to disk. Because sites are indexed with one-way keyed hashes, there is no `vp list sites` command.
 - **No machine-specific keys:** Any machine with your master password and store (or export file) can unlock your data.
 
 ## Local Store

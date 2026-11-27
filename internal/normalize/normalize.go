@@ -63,27 +63,53 @@ func Address(raw string) (string, error) {
 	return host + p, nil
 }
 
-// Profile trims surrounding whitespace while preserving case sensitivity.
-func Profile(raw string) string {
+// Account trims surrounding whitespace from a username or email identifier while
+// preserving case sensitivity.
+func Account(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-// Key joins a normalized site address and optional case-sensitive profile into
-// the canonical key used for blind indexing and deterministic derivation.
-// When profile is empty, Key returns normalizedAddr unchanged.
-func Key(normalizedAddr, profile string) string {
-	p := Profile(profile)
-	if p == "" {
-		return normalizedAddr
+// AccountSeed returns the active account derivation seed using VoidPass's
+// priority rule: Username if set, otherwise Email, otherwise empty.
+func AccountSeed(username, email string) string {
+	if u := Account(username); u != "" {
+		return u
 	}
-	return normalizedAddr + "\x00" + p
+	return Account(email)
 }
 
-// DisplayLabel formats a site address and optional profile for human output.
-func DisplayLabel(normalizedAddr, profile string) string {
-	p := Profile(profile)
-	if p == "" {
+// Key joins a normalized site address and optional case-sensitive account seed
+// into the canonical key used for blind indexing and deterministic derivation.
+// When account is empty, Key returns normalizedAddr unchanged.
+func Key(normalizedAddr, account string) string {
+	a := Account(account)
+	if a == "" {
 		return normalizedAddr
 	}
-	return normalizedAddr + " (" + p + ")"
+	return normalizedAddr + "\x00" + a
+}
+
+// AccountLabel formats username/email for account pickers.
+func AccountLabel(username, email string) string {
+	u := Account(username)
+	m := Account(email)
+	switch {
+	case u != "" && m != "":
+		return u + " (" + m + ")"
+	case u != "":
+		return u
+	case m != "":
+		return m
+	default:
+		return "Unnamed account"
+	}
+}
+
+// DisplayLabel formats a site address and optional account identifier for output.
+func DisplayLabel(normalizedAddr, account string) string {
+	a := Account(account)
+	if a == "" {
+		return normalizedAddr
+	}
+	return normalizedAddr + " (" + a + ")"
 }

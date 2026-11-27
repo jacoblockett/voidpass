@@ -199,35 +199,41 @@ func TestFindSitesByAddressSiteTag(t *testing.T) {
 	tagZoom := keys.SiteTag("zoom.us")
 	tagOther := keys.SiteTag("example.com")
 
-	addProfile := func(addr, prof, tag string) {
+	addAccount := func(addr, user, email, tag string) {
+		seed := user
+		if seed == "" {
+			seed = email
+		}
 		key := addr
-		if prof != "" {
-			key = addr + "\x00" + prof
+		if seed != "" {
+			key = addr + "\x00" + seed
 		}
 		lid := keys.LookupID(key)
 		var rs [crypto.RotSaltSize]byte
 		_ = crypto.RandomBytes(rs[:])
 		if err := st.UpsertSite(keys, lid, rs, 1000, "", crypto.EnvelopePayload{
-			SiteTag: tag,
-			Profile: prof,
-			Note:    "note-" + prof,
+			SiteTag:  tag,
+			Username: user,
+			Email:    email,
+			Note:     "note-" + seed,
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	addProfile("zoom.us", "", tagZoom)
-	addProfile("zoom.us", "studio1", tagZoom)
-	addProfile("zoom.us", "studio2", tagZoom)
-	addProfile("example.com", "admin", tagOther)
+	addAccount("zoom.us", "", "", tagZoom)
+	addAccount("zoom.us", "", "studio1@corp.com", tagZoom)
+	addAccount("zoom.us", "studio2", "studio2@corp.com", tagZoom)
+	addAccount("example.com", "admin", "", tagOther)
 
 	matches := st.FindSitesByAddress(keys, "zoom.us")
 	if len(matches) != 3 {
-		t.Fatalf("expected 3 zoom.us profiles, got %d", len(matches))
+		t.Fatalf("expected 3 zoom.us accounts, got %d", len(matches))
 	}
-	if matches[0].Payload.Profile != "" || matches[1].Payload.Profile != "studio1" || matches[2].Payload.Profile != "studio2" {
-		t.Fatalf("unexpected profile order: %q, %q, %q",
-			matches[0].Payload.Profile, matches[1].Payload.Profile, matches[2].Payload.Profile)
+	if matches[0].Payload.Username != "" || matches[0].Payload.Email != "" ||
+		matches[1].Payload.Email != "studio1@corp.com" || matches[2].Payload.Username != "studio2" {
+		t.Fatalf("unexpected account order: %+v, %+v, %+v",
+			matches[0].Payload, matches[1].Payload, matches[2].Payload)
 	}
 
 	if none := st.FindSitesByAddress(keys, "unknown.example.org"); len(none) != 0 {

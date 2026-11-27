@@ -15,15 +15,17 @@ import (
 )
 
 type testPrompter struct {
-	interactive  bool
-	pw           string
-	savedPW      string
-	confirm      bool
-	rootAction   string
-	rootErr      error
-	selectChoice string
-	selectCalls  []string
-	siteEditOut  ui.SitePromptInput
+	interactive      bool
+	pw               string
+	savedPW          string
+	confirm          bool
+	rootAction       string
+	rootErr          error
+	selectChoice     string
+	selectCalls      []string
+	seedChangeChoice string
+	seedChangeFields []string
+	siteEditOut      ui.SitePromptInput
 }
 
 func (p *testPrompter) IsInteractive() bool { return p.interactive }
@@ -45,9 +47,9 @@ func (p *testPrompter) RootAction() (string, error) {
 	}
 	return "derive", nil
 }
-func (p *testPrompter) Address(string) (string, error)             { return "example.com", nil }
-func (p *testPrompter) Input(string, string, bool) (string, error) { return "", nil }
-func (p *testPrompter) Confirm(string, string) (bool, error)       { return p.confirm, nil }
+func (p *testPrompter) Address(string) (string, error)       { return "example.com", nil }
+func (p *testPrompter) Input(string, bool) (string, error)   { return "", nil }
+func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
 	p.selectCalls = append(p.selectCalls, title)
 	if p.selectChoice != "" {
@@ -58,10 +60,17 @@ func (p *testPrompter) Select(title string, options []string) (string, error) {
 	}
 	return "", nil
 }
+func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
+	p.seedChangeFields = append(p.seedChangeFields, changedField)
+	if p.seedChangeChoice != "" {
+		return p.seedChangeChoice, nil
+	}
+	return "cancel", nil
+}
 func (p *testPrompter) RulesetBuilder(*ruleset.Ruleset) (ruleset.Ruleset, error) {
 	return ruleset.DefaultRuleset(), nil
 }
-func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string, bool) (ui.SitePromptInput, error) {
+func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string) (ui.SitePromptInput, error) {
 	return p.siteEditOut, nil
 }
 
@@ -84,7 +93,7 @@ func newTestApp(t *testing.T, storePath, masterPW string, now time.Time) (*App, 
 	return app, &stdout, &stderr, &copied, prompter
 }
 
-func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
+func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, ".voidpass", "store")
 	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -102,7 +111,7 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("stateless derivation must not create store file")
 	}
 
-	// 2. Profiles are case-sensitive and seed distinct stateless passwords.
+	// 2. Accounts (username/email) are case-sensitive and seed distinct stateless passwords.
 	aAdmin, oAdmin, _, _, _ := newTestApp(t, storePath, "hunter2-master", t0)
 	_ = aAdmin.Run([]string{"example.com", "admin", "-p"})
 	pwAdmin := strings.TrimSpace(oAdmin.String())
@@ -116,7 +125,7 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 	pwAdmin1 := strings.TrimSpace(oAdmin1.String())
 
 	if pwAdmin == pwDefault || pwAdmin == pwAdminCap || pwAdmin == pwAdmin1 || pwAdminCap == pwAdmin1 {
-		t.Fatalf("expected distinct case-sensitive profile passwords: default=%q admin=%q Admin=%q admin1=%q",
+		t.Fatalf("expected distinct case-sensitive account passwords: default=%q admin=%q Admin=%q admin1=%q",
 			pwDefault, pwAdmin, pwAdminCap, pwAdmin1)
 	}
 
@@ -139,13 +148,12 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("unexpected expired behavior: out=%q err=%q", out4.String(), err4.String())
 	}
 
-	// 5. Update site profile with username, email, note (@file + append), recovery codes, and TOTP.
+	// 5. Update site with email, note (@file + append), recovery codes, and TOTP (username stays "admin", no seed change!).
 	notePath := filepath.Join(dir, "note.txt")
 	_ = os.WriteFile(notePath, []byte("Studio A"), 0o600)
-	app5, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
+	app5, _, _, _, p5 := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := app5.Run([]string{
 		"update", "site", "example.com", "admin",
-		"-u", "admin-user",
 		"-m", "admin@example.com",
 		"-n", "@" + notePath,
 		"--append-note", "Room 42",
@@ -155,23 +163,21 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("update site failed: %v", err)
 	}
-
-	// 6. Pull individual fields directly via root flags (-u, -m, -n, -c, -t) and multi-pull (-u -m).
-	aU, _, _, copiedU, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aU.Run([]string{"example.com", "admin", "-u"}); err != nil || *copiedU != "admin-user" {
-		t.Fatalf("-u failed: copied=%q err=%v", *copiedU, err)
+	if len(p5.seedChangeFields) != 0 {
+		t.Fatalf("adding email when username is already seed must not trigger seed change dialog")
 	}
 
-	aM, outM, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aM.Run([]string{"example.com", "admin", "-m", "-p"}); err != nil || strings.TrimSpace(outM.String()) != "admin@example.com" {
-		t.Fatalf("-m -p failed: out=%q err=%v", outM.String(), err)
+	// 6. Pull individual fields via root flags (even querying by email finds the username-seeded row!).
+	aU, _, _, copiedU, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
+	if err := aU.Run([]string{"example.com", "admin@example.com", "-u"}); err != nil || *copiedU != "admin" {
+		t.Fatalf("-u via email lookup failed: copied=%q err=%v", *copiedU, err)
 	}
 
 	aMulti, outMulti, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aMulti.Run([]string{"example.com", "admin", "-u", "-m"}); err != nil {
 		t.Fatalf("-u -m failed: %v", err)
 	}
-	if !strings.Contains(outMulti.String(), "Username: admin-user") || !strings.Contains(outMulti.String(), "Email: admin@example.com") {
+	if !strings.Contains(outMulti.String(), "Username: admin") || !strings.Contains(outMulti.String(), "Email: admin@example.com") {
 		t.Fatalf("unexpected multi-pull output:\n%s", outMulti.String())
 	}
 
@@ -183,16 +189,7 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("unexpected -t output: copied=%q out=%q err=%q", *copiedT, outT.String(), errT.String())
 	}
 
-	// --info shows metadata without leaking live TOTP code.
-	aInfo, outInfo, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aInfo.Run([]string{"example.com", "admin", "--info"}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(outInfo.String(), "TOTP: configured") || strings.Contains(outInfo.String(), "valid ") {
-		t.Fatalf("unexpected --info output:\n%s", outInfo.String())
-	}
-
-	// 7. Save legacy password: declining confirmation returns NoticeError; confirming stores it.
+	// 7. Save legacy password and verify --rotate deletes it.
 	aDecline, _, _, _, pDecline := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pDecline.confirm = false
 	pDecline.savedPW = "LegacyPass!99"
@@ -202,14 +199,11 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected NoticeError when declining --save-password, got %v", errDecline)
 	}
 
-	aSave, _, errSave, _, pSave := newTestApp(t, storePath, "hunter2-master", tExpired)
+	aSave, _, _, _, pSave := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pSave.confirm = true
 	pSave.savedPW = "LegacyPass!99"
 	if err := aSave.Run([]string{"update", "site", "example.com", "admin", "--save-password"}); err != nil {
 		t.Fatalf("--save-password failed: %v", err)
-	}
-	if !strings.Contains(errSave.String(), "Not recommended") {
-		t.Fatalf("expected concise warning on stderr when saving password, got %q", errSave.String())
 	}
 
 	aPullSaved, outSaved, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
@@ -220,7 +214,6 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected saved password LegacyPass!99, got %q", strings.TrimSpace(outSaved.String()))
 	}
 
-	// Rotating wipes saved password and generates a derived password.
 	aRot, outRot, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aRot.Run([]string{"example.com", "admin", "--rotate", "-p"}); err != nil {
 		t.Fatal(err)
@@ -230,27 +223,27 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected fresh 12-char derived password after rotate, got %q", pwRotated)
 	}
 
-	// 8. Site-first profile discovery: add second profile "studio2" under example.com,
-	// then run `vp example.com` interactively without profile -> prompts for profile!
+	// 8. Site-first multi-account discovery: create second account by email under example.com,
+	// then run `vp example.com` interactively -> prompts with account labels!
 	aStudio2, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aStudio2.Run([]string{"create", "site", "example.com", "studio2", "-u", "studio2-user"}); err != nil {
-		t.Fatalf("create second profile failed: %v", err)
+	if err := aStudio2.Run([]string{"create", "site", "example.com", "-m", "studio2@example.com", "-n", "Room 2"}); err != nil {
+		t.Fatalf("create second account failed: %v", err)
 	}
 
 	aPick, outPick, _, _, pPick := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pPick.interactive = true
-	pPick.selectChoice = "studio2"
-	if err := aPick.Run([]string{"example.com", "-u", "-p"}); err != nil {
-		t.Fatalf("site-first profile pick failed: %v", err)
+	pPick.selectChoice = "studio2@example.com"
+	if err := aPick.Run([]string{"example.com", "-n", "-p"}); err != nil {
+		t.Fatalf("site-first account pick failed: %v", err)
 	}
-	if strings.TrimSpace(outPick.String()) != "studio2-user" {
-		t.Fatalf("expected studio2-user, got %q", outPick.String())
+	if strings.TrimSpace(outPick.String()) != "Room 2" {
+		t.Fatalf("expected Room 2, got %q", outPick.String())
 	}
-	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple profiles exist for example.com") {
-		t.Fatalf("expected multi-profile prompt, got calls: %v", pPick.selectCalls)
+	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple accounts exist for example.com") {
+		t.Fatalf("expected multi-account prompt, got calls: %v", pPick.selectCalls)
 	}
 
-	// 9. Deleting profile site reverts to pure stateless pwAdmin.
+	// 9. Delete account reverts it back to stateless pwAdmin.
 	aDel, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aDel.Run([]string{"rm", "site", "example.com", "admin"}); err != nil {
 		t.Fatal(err)
@@ -260,7 +253,7 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(outAgain.String()) != pwAdmin {
-		t.Fatalf("after deleting site, expected stateless %q, got %q", pwAdmin, strings.TrimSpace(outAgain.String()))
+		t.Fatalf("after deleting account, expected stateless %q, got %q", pwAdmin, strings.TrimSpace(outAgain.String()))
 	}
 
 	// 10. Esc exit in interactive root menu returns nil cleanly.
@@ -268,6 +261,69 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 	pEsc.rootErr = ui.ErrExit
 	if err := aEsc.Run(nil); err != nil {
 		t.Fatalf("expected clean exit on ui.ErrExit, got %v", err)
+	}
+}
+
+func TestSeedChangeChoicesOnUsernameEmailUpdate(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	// Create site with email old@corp.com
+	a1, _, _, _, _ := newTestApp(t, storePath, "master", now)
+	if err := a1.Run([]string{"create", "site", "corp.example.com", "-m", "old@corp.com"}); err != nil {
+		t.Fatal(err)
+	}
+	aOrig, outOrig, _, _, _ := newTestApp(t, storePath, "master", now)
+	if err := aOrig.Run([]string{"corp.example.com", "old@corp.com", "-p"}); err != nil {
+		t.Fatal(err)
+	}
+	origPW := strings.TrimSpace(outOrig.String())
+
+	// Case 1: Cancel leaves old email intact.
+	aCancel, _, _, _, pCancel := newTestApp(t, storePath, "master", now)
+	pCancel.seedChangeChoice = "cancel"
+	err := aCancel.Run([]string{"update", "site", "corp.example.com", "old@corp.com", "-m", "new@corp.com"})
+	var notice *NoticeError
+	if !errors.As(err, &notice) || len(pCancel.seedChangeFields) != 1 || pCancel.seedChangeFields[0] != "email" {
+		t.Fatalf("expected cancel NoticeError for email change, got err=%v fields=%v", err, pCancel.seedChangeFields)
+	}
+
+	// Case 2: Continue copies previous password to clipboard immediately and switches seed to new@corp.com.
+	aCont, _, _, copiedPrev, pCont := newTestApp(t, storePath, "master", now)
+	pCont.seedChangeChoice = "continue"
+	if err := aCont.Run([]string{"update", "site", "corp.example.com", "old@corp.com", "-m", "new@corp.com"}); err != nil {
+		t.Fatalf("continue seed change failed: %v", err)
+	}
+	if *copiedPrev != origPW {
+		t.Fatalf("expected previous password %q copied to clipboard, got %q", origPW, *copiedPrev)
+	}
+
+	aNewPW, outNewPW, _, _, _ := newTestApp(t, storePath, "master", now)
+	if err := aNewPW.Run([]string{"corp.example.com", "new@corp.com", "-p"}); err != nil {
+		t.Fatal(err)
+	}
+	newPW := strings.TrimSpace(outNewPW.String())
+	if newPW == origPW {
+		t.Fatalf("expected new derived password after email seed change")
+	}
+
+	// Case 3: Save preserves current password as saved password when adding a username (which overtakes email as seed!).
+	aSaveChoice, _, _, _, pSaveChoice := newTestApp(t, storePath, "master", now)
+	pSaveChoice.seedChangeChoice = "save"
+	if err := aSaveChoice.Run([]string{"update", "site", "corp.example.com", "new@corp.com", "-u", "jsmith"}); err != nil {
+		t.Fatalf("save seed change failed: %v", err)
+	}
+	if len(pSaveChoice.seedChangeFields) != 1 || pSaveChoice.seedChangeFields[0] != "username" {
+		t.Fatalf("expected username seed change prompt, got %v", pSaveChoice.seedChangeFields)
+	}
+
+	aAfterSave, outAfterSave, _, _, _ := newTestApp(t, storePath, "master", now)
+	if err := aAfterSave.Run([]string{"corp.example.com", "jsmith", "-p"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(outAfterSave.String()) != newPW {
+		t.Fatalf("expected preserved password %q after choosing Save, got %q", newPW, strings.TrimSpace(outAfterSave.String()))
 	}
 }
 

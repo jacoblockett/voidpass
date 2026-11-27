@@ -108,7 +108,7 @@ func (a *App) cmdImport(args []string) error {
 		inFile = strings.TrimSpace(fs.Arg(0))
 	} else {
 		var err error
-		inFile, err = a.Prompter.Input("Which export file would you like to import?", "backup", true)
+		inFile, err = a.Prompter.Input("Which export file would you like to import?", true)
 		if err != nil {
 			return err
 		}

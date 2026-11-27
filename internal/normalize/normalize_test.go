@@ -37,17 +37,23 @@ func TestAddress(t *testing.T) {
 	}
 }
 
-func TestProfileAndKeyCaseSensitive(t *testing.T) {
+func TestAccountSeedAndCaseSensitivity(t *testing.T) {
 	if got := Key("example.com", ""); got != "example.com" {
-		t.Fatalf("empty profile Key = %q, want example.com", got)
+		t.Fatalf("empty account Key = %q, want example.com", got)
 	}
 	k1 := Key("example.com", "admin")
 	k2 := Key("example.com", "Admin")
 	k3 := Key("example.com", "  admin  ")
 	if k1 == k2 {
-		t.Fatalf("profile must be case-sensitive: %q == %q", k1, k2)
+		t.Fatalf("account must be case-sensitive: %q == %q", k1, k2)
 	}
 	if k1 != k3 {
-		t.Fatalf("profile should trim whitespace: %q != %q", k1, k3)
+		t.Fatalf("account should trim whitespace: %q != %q", k1, k3)
+	}
+	if got := AccountSeed("jsmith", "j@example.com"); got != "jsmith" {
+		t.Fatalf("expected username priority, got %q", got)
+	}
+	if got := AccountSeed("", "j@example.com"); got != "j@example.com" {
+		t.Fatalf("expected email fallback, got %q", got)
 	}
 }

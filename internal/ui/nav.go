@@ -3,7 +3,6 @@ package ui
 import (
 	"errors"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -12,24 +11,24 @@ import (
 )
 
 var (
-	// ErrBack is returned when the user presses Backspace to navigate to the previous prompt.
+	// ErrBack is returned when the user presses Shift+Tab to navigate to the previous prompt.
 	ErrBack = errors.New("back")
 	// ErrExit is returned when the user presses Esc or Ctrl+C to exit the interactive interface.
 	ErrExit = errors.New("exit")
 )
 
 var (
-	backKeyBind = key.NewBinding(key.WithKeys("backspace"), key.WithHelp("backspace", "back"))
+	backKeyBind = key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "back"))
 	exitKeyBind = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "exit"))
 )
 
 type navModel struct {
-	form      *huh.Form
-	canGoBack func() bool
-	showBack  bool
-	wentBack  bool
-	exited    bool
-	done      bool
+	form       *huh.Form
+	firstField huh.Field
+	showBack   bool
+	wentBack   bool
+	exited     bool
+	done       bool
 }
 
 func (m *navModel) Init() tea.Cmd {
@@ -43,8 +42,8 @@ func (m *navModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.exited = true
 			m.done = true
 			return m, tea.Quit
-		case tea.KeyBackspace:
-			if m.canGoBack != nil && m.canGoBack() {
+		case tea.KeyShiftTab:
+			if m.showBack && (m.firstField == nil || m.form.GetFocusedField() == m.firstField) {
 				m.wentBack = true
 				m.done = true
 				return m, tea.Quit
@@ -69,8 +68,6 @@ func (m *navModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *navModel) View() string {
-	// Returning empty on exit/transition makes Bubble Tea erase its rendered lines
-	// cleanly in place so navigating forward or back never stacks stale prompts.
 	if m.done || m.wentBack || m.exited || m.form.State != huh.StateNormal {
 		return ""
 	}
@@ -80,8 +77,22 @@ func (m *navModel) View() string {
 		return body
 	}
 
-	binds := slices.Clone(m.form.KeyBinds())
-	if m.showBack {
+	rawBinds := m.form.KeyBinds()
+	binds := make([]key.Binding, 0, len(rawBinds)+2)
+	hasBack := false
+	for _, b := range rawBinds {
+		if !b.Enabled() {
+			continue
+		}
+		if b.Help().Key == "shift+tab" {
+			if !m.showBack && (m.firstField == nil || m.form.GetFocusedField() == m.firstField) {
+				continue
+			}
+			hasBack = true
+		}
+		binds = append(binds, b)
+	}
+	if m.showBack && !hasBack {
 		binds = append(binds, backKeyBind)
 	}
 	binds = append(binds, exitKeyBind)
@@ -93,15 +104,16 @@ func (m *navModel) View() string {
 	return body + "\n\n" + helpView
 }
 
-func runNavForm(form *huh.Form, canGoBack func() bool, showBackHint bool) error {
-	// Hide huh's built-in footer so navModel renders a single unified native help
-	// line containing backspace/esc hints inline with huh's own keybindings.
+// runNavForm runs a huh.Form with Shift+Tab go-back (respecting multi-field
+// progression when firstField is provided), Esc clean exit, unified native
+// help hints, and in-place clearing on transition.
+func runNavForm(form *huh.Form, firstField huh.Field, allowBack bool) error {
 	form.WithShowHelp(false)
 
 	m := &navModel{
-		form:      form,
-		canGoBack: canGoBack,
-		showBack:  showBackHint,
+		form:       form,
+		firstField: firstField,
+		showBack:   allowBack,
 	}
 	finalModel, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run()
 	if err != nil {

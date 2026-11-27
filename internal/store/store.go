@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jacoblockett/voidpass/internal/crypto"
+	"github.com/jacoblockett/voidpass/internal/normalize"
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 )
 
@@ -305,16 +306,32 @@ func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress str
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
-		pi, pj := matches[i].Payload.Profile, matches[j].Payload.Profile
-		if pi == "" && pj != "" {
+		si := normalize.AccountSeed(matches[i].Payload.Username, matches[i].Payload.Email)
+		sj := normalize.AccountSeed(matches[j].Payload.Username, matches[j].Payload.Email)
+		if si == "" && sj != "" {
 			return true
 		}
-		if pi != "" && pj == "" {
+		if si != "" && sj == "" {
 			return false
 		}
-		return pi < pj
+		return si < sj
 	})
 	return matches
+}
+
+// ReplaceSiteKey atomically replaces an existing site's old lookup_id row with
+// fresh chaff and writes the updated site at newLookupID.
+func (s *Store) ReplaceSiteKey(keys *crypto.StoreKeys, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+	if oldLookupID != newLookupID {
+		if idx, _, ok := s.FindRow(oldLookupID); ok {
+			chaff, err := newChaffRow(s.plausibleRulesetNames())
+			if err != nil {
+				return err
+			}
+			s.Rows[idx] = chaff
+		}
+	}
+	return s.UpsertSite(keys, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
 }
 
 // UpsertSite encrypts payload into a fixed-size envelope, inserts or updates

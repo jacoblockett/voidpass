@@ -138,7 +138,6 @@ func (k *StoreKeys) SiteTag(normalizedAddress string) string {
 // row's fixed 1,040-byte envelope. Plaintext site addresses are never stored.
 type EnvelopePayload struct {
 	SiteTag       string   `json:"st,omitempty"`
-	Profile       string   `json:"pr,omitempty"`
 	Rotated       bool     `json:"r,omitempty"`
 	Expires       string   `json:"e,omitempty"`
 	Username      string   `json:"u,omitempty"`

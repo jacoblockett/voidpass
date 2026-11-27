@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -18,11 +19,11 @@ const shortSavedPasswordWarning = "Not recommended. Stores a password on disk un
 
 func (a *App) promptSiteAddress(pos []string, question string) (string, string, error) {
 	if len(pos) >= 1 {
-		prof := ""
+		acct := ""
 		if len(pos) >= 2 {
-			prof = normalize.Profile(pos[1])
+			acct = normalize.Account(pos[1])
 		}
-		return pos[0], prof, nil
+		return pos[0], acct, nil
 	}
 	addr, err := a.Prompter.Address(question)
 	if err != nil {
@@ -70,7 +71,7 @@ func (a *App) cmdCreateSite(args []string) error {
 		return err
 	}
 
-	rawAddr, profile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to create a recipe for?")
+	rawAddr, positionalAcct, err := a.promptSiteAddress(fs.Args(), "Which site would you like to create a recipe for?")
 	if err != nil {
 		return err
 	}
@@ -88,14 +89,27 @@ func (a *App) cmdCreateSite(args []string) error {
 		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") ||
 		fs.Changed("totp") || fs.Changed("save-password")
 
+	// Pre-populate Username or Email if a positional account argument was passed.
+	initUser := strings.TrimSpace(usernameFlag)
+	initEmail := strings.TrimSpace(emailFlag)
+	if positionalAcct != "" && initUser == "" && initEmail == "" {
+		if strings.Contains(positionalAcct, "@") {
+			initEmail = positionalAcct
+		} else {
+			initUser = positionalAcct
+		}
+	}
+
 	var payload crypto.EnvelopePayload
 	if !anyFlag && a.Prompter.IsInteractive() {
-		initial := ui.SitePromptInput{Profile: profile}
-		edited, err := a.Prompter.SiteEditor(normAddr, initial, sortedRulesetNames(st), profile == "")
+		initial := ui.SitePromptInput{
+			Username: initUser,
+			Email:    initEmail,
+		}
+		edited, err := a.Prompter.SiteEditor(normAddr, initial, sortedRulesetNames(st))
 		if err != nil {
 			return err
 		}
-		profile = edited.Profile
 		rulesetName = edited.Ruleset
 		payload.Expires = edited.Expires
 		payload.Username = edited.Username
@@ -117,8 +131,8 @@ func (a *App) cmdCreateSite(args []string) error {
 			}
 			payload.Expires = sp.String()
 		}
-		payload.Username = strings.TrimSpace(usernameFlag)
-		payload.Email = strings.TrimSpace(emailFlag)
+		payload.Username = initUser
+		payload.Email = initEmail
 		if noteFlag != "" {
 			noteText, err := resolveNoteInput(noteFlag)
 			if err != nil {
@@ -142,8 +156,9 @@ func (a *App) cmdCreateSite(args []string) error {
 		}
 	}
 
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
+	seed := normalize.AccountSeed(payload.Username, payload.Email)
+	key := normalize.Key(normAddr, seed)
+	label := normalize.DisplayLabel(normAddr, seed)
 
 	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
@@ -160,7 +175,6 @@ func (a *App) cmdCreateSite(args []string) error {
 	}
 
 	payload.SiteTag = keys.SiteTag(normAddr)
-	payload.Profile = profile
 
 	var rotSalt [crypto.RotSaltSize]byte
 	if err := crypto.RandomBytes(rotSalt[:]); err != nil {
@@ -183,7 +197,7 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to inspect?")
+	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to inspect?")
 	if err != nil {
 		return err
 	}
@@ -197,7 +211,7 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 	if !exists {
-		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
 	}
 
 	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
@@ -209,15 +223,15 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 
-	profile, row, payload, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
+	accountSeed, row, payload, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
 	}
 
-	a.renderSiteInfo(normAddr, profile, row, payload)
+	a.renderSiteInfo(normAddr, accountSeed, row, payload)
 	return nil
 }
 
@@ -268,7 +282,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to update?")
+	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to update?")
 	if err != nil {
 		return err
 	}
@@ -292,7 +306,9 @@ func (a *App) cmdUpdateSite(args []string) error {
 	}
 
 	var (
-		profile      = explicitProfile
+		oldSeed      = explicitAccount
+		existingRow  *store.Row
+		oldPayload   crypto.EnvelopePayload
 		rotSalt      [crypto.RotSaltSize]byte
 		rotatedAt    int64
 		boundRuleset string
@@ -301,15 +317,15 @@ func (a *App) cmdUpdateSite(args []string) error {
 	)
 
 	if exists {
-		var row *store.Row
-		profile, row, payload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
+		oldSeed, existingRow, oldPayload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
 		if err != nil {
 			return err
 		}
 		if found {
-			rotSalt = row.RotSalt
-			rotatedAt = row.RotatedAt
-			boundRuleset = row.Ruleset
+			rotSalt = existingRow.RotSalt
+			rotatedAt = existingRow.RotatedAt
+			boundRuleset = existingRow.Ruleset
+			payload = oldPayload
 		}
 	}
 	if !found {
@@ -317,6 +333,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 			return err
 		}
 		rotatedAt = a.now().Unix()
+		if explicitAccount != "" {
+			if strings.Contains(explicitAccount, "@") {
+				payload.Email = explicitAccount
+			} else {
+				payload.Username = explicitAccount
+			}
+		}
 	}
 
 	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
@@ -328,7 +351,6 @@ func (a *App) cmdUpdateSite(args []string) error {
 
 	if !anyFlag && a.Prompter.IsInteractive() {
 		initial := ui.SitePromptInput{
-			Profile:       profile,
 			Ruleset:       boundRuleset,
 			Expires:       payload.Expires,
 			Username:      payload.Username,
@@ -338,12 +360,9 @@ func (a *App) cmdUpdateSite(args []string) error {
 			RecoveryCodes: payload.RecoveryCodes,
 			TOTP:          payload.TOTP,
 		}
-		edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, profile), initial, sortedRulesetNames(st), !found)
+		edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, oldSeed), initial, sortedRulesetNames(st))
 		if err != nil {
 			return err
-		}
-		if !found {
-			profile = edited.Profile
 		}
 		boundRuleset = edited.Ruleset
 		payload.Expires = edited.Expires
@@ -445,20 +464,78 @@ func (a *App) cmdUpdateSite(args []string) error {
 		}
 	}
 
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
-	lid := keys.LookupID(key)
-	payload.SiteTag = keys.SiteTag(normAddr)
-	payload.Profile = profile
+	newSeed := normalize.AccountSeed(payload.Username, payload.Email)
+	newKey := normalize.Key(normAddr, newSeed)
+	newLID := keys.LookupID(newKey)
+	label := normalize.DisplayLabel(normAddr, newSeed)
 
-	if err := st.UpsertSite(keys, lid, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
-		return err
+	// Guard: if updating an existing derived site changes its password seed,
+	// give the user the 3-way choice (save current password / continue & copy old password / cancel).
+	if found && oldPayload.SavedPassword == "" && payload.SavedPassword == "" && oldSeed != newSeed {
+		changedField := changedSeedFieldName(oldPayload, payload)
+		currentPW, err := a.derivePasswordForRow(st, masterPW, normAddr, oldSeed, "", existingRow, oldPayload, true)
+		if err != nil {
+			return err
+		}
+		choice, err := a.Prompter.SeedChangeChoice(changedField)
+		if errors.Is(err, ui.ErrBack) || choice == "cancel" || choice == "" {
+			return noticef("update canceled")
+		}
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "save":
+			payload.SavedPassword = currentPW
+		case "continue":
+			if a.CopyToClipboard != nil {
+				if err := a.CopyToClipboard(currentPW); err != nil {
+					printWarning(a.Stderr, fmt.Sprintf("could not copy previous password to clipboard: %v", err))
+				} else {
+					fmt.Fprintln(a.Stderr, "Previous password copied to clipboard.")
+				}
+			}
+		default:
+			return noticef("update canceled")
+		}
+	}
+
+	// Prevent silently overwriting a different existing account on the same site.
+	if found && existingRow != nil && existingRow.LookupID != newLID {
+		if _, _, collision := st.FindRow(newLID); collision {
+			return fmt.Errorf("an account for %s already exists", label)
+		}
+	}
+
+	payload.SiteTag = keys.SiteTag(normAddr)
+
+	if found && existingRow != nil && existingRow.LookupID != newLID {
+		if err := st.ReplaceSiteKey(keys, existingRow.LookupID, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+			return err
+		}
+	} else {
+		if err := st.UpsertSite(keys, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+			return err
+		}
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.Stdout, "Updated site recipe for %s.\n", label)
 	return nil
+}
+
+func changedSeedFieldName(oldP, newP crypto.EnvelopePayload) string {
+	uChanged := normalize.Account(oldP.Username) != normalize.Account(newP.Username)
+	mChanged := normalize.Account(oldP.Email) != normalize.Account(newP.Email)
+	switch {
+	case uChanged && mChanged:
+		return "username and email"
+	case uChanged:
+		return "username"
+	default:
+		return "email"
+	}
 }
 
 func (a *App) cmdDeleteSite(args []string) error {
@@ -468,7 +545,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to delete?")
+	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to delete?")
 	if err != nil {
 		return err
 	}
@@ -482,7 +559,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 	if !exists {
-		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
 	}
 
 	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
@@ -494,17 +571,16 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 
-	profile, _, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
+	accountSeed, row, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
 	if err != nil {
 		return err
 	}
-	label := normalize.DisplayLabel(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, accountSeed)
 	if !found {
 		return noticef("no local recipe stored for %s", label)
 	}
 
-	lid := keys.LookupID(normalize.Key(normAddr, profile))
-	deleted, err := st.DeleteSite(keys, lid)
+	deleted, err := st.DeleteSite(keys, row.LookupID)
 	if err != nil {
 		return err
 	}
