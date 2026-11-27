@@ -24,6 +24,8 @@ type testPrompter struct {
 	selectChoice     string
 	selectCalls      []string
 	selectOptions    [][]string
+	multiChoice      []string
+	multiCalls       []string
 	seedChangeChoice string
 	seedChangeFields []string
 	siteEditOut      ui.SitePromptInput
@@ -62,6 +64,14 @@ func (p *testPrompter) Select(title string, options []string) (string, error) {
 	}
 	return "", nil
 }
+func (p *testPrompter) MultiSelect(title string, options []string) ([]string, error) {
+	p.multiCalls = append(p.multiCalls, title)
+	if p.multiChoice != nil {
+		return p.multiChoice, nil
+	}
+	return options, nil
+}
+
 func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
 	p.seedChangeFields = append(p.seedChangeFields, changedField)
 	if p.seedChangeChoice != "" {
@@ -259,10 +269,15 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected 'Don't use an account' in multi-account options, got %v", pNoAcct.selectOptions)
 	}
 
-	// 9. Delete account reverts it back to stateless pwAdmin.
-	aDel, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aDel.Run([]string{"rm", "site", "example.com", "admin"}); err != nil {
-		t.Fatal(err)
+	// 9. Multi-select delete site removes all selected accounts in one operation.
+	aDelMulti, outDelMulti, _, _, pDelMulti := newTestApp(t, storePath, "hunter2-master", tExpired)
+	pDelMulti.interactive = true
+	pDelMulti.multiChoice = []string{"admin (admin@example.com)", "studio2@example.com"}
+	if err := aDelMulti.Run([]string{"rm", "site", "example.com"}); err != nil {
+		t.Fatalf("multi-select delete site failed: %v", err)
+	}
+	if len(pDelMulti.multiCalls) != 1 || !strings.Contains(outDelMulti.String(), "Deleted 2 local recipes") {
+		t.Fatalf("expected multi-select delete of 2 accounts, calls=%v out=%q", pDelMulti.multiCalls, outDelMulti.String())
 	}
 	aStatelessAgain, outAgain, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aStatelessAgain.Run([]string{"example.com", "admin", "-p"}); err != nil {

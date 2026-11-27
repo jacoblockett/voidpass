@@ -44,6 +44,7 @@ func (a *App) cmdExport(args []string) error {
 			return err
 		}
 	case len(addresses) > 0:
+		a.setBackEnabled(a.backDepth > 0)
 		masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 		if err != nil {
 			return err
@@ -107,6 +108,7 @@ func (a *App) cmdImport(args []string) error {
 	if fs.NArg() >= 1 {
 		inFile = strings.TrimSpace(fs.Arg(0))
 	} else {
+		a.setBackEnabled(a.backDepth > 0)
 		var err error
 		inFile, err = a.Prompter.Input("Which export file would you like to import?", true)
 		if err != nil {

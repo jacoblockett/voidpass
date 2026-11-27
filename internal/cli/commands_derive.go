@@ -12,6 +12,7 @@ import (
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 	"github.com/jacoblockett/voidpass/internal/store"
 	"github.com/jacoblockett/voidpass/internal/totp"
+	"github.com/jacoblockett/voidpass/internal/ui"
 	"github.com/spf13/pflag"
 )
 
@@ -186,24 +187,7 @@ func (a *App) cmdDerive(args []string) error {
 	rotate = rotate || rotAlias
 
 	pos := fs.Args()
-	var rawAddr, explicitAccount string
-	if len(pos) >= 1 {
-		rawAddr = pos[0]
-	} else {
-		var err error
-		rawAddr, err = a.Prompter.Address("Which site would you like to access?")
-		if err != nil {
-			return err
-		}
-	}
-	if len(pos) >= 2 {
-		explicitAccount = normalize.Account(pos[1])
-	}
-
-	normAddr, err := normalize.Address(rawAddr)
-	if err != nil {
-		return err
-	}
+	promptedAddr := len(pos) == 0
 
 	var parsedExpires string
 	if expiresFlag != "" {
@@ -214,35 +198,7 @@ func (a *App) cmdDerive(args []string) error {
 		parsedExpires = sp.String()
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
-	}
-
 	needsStateWrite := rotate || parsedExpires != ""
-	var (
-		st          *store.Store
-		storePath   string
-		storeExists bool
-		keys        *crypto.StoreKeys
-		accountSeed = explicitAccount
-		siteRow     *store.Row
-		payload     crypto.EnvelopePayload
-		siteExists  bool
-	)
-
-	if needsStateWrite {
-		st, storePath, storeExists, err = a.loadOrInitStore()
-		if err != nil {
-			return err
-		}
-	} else {
-		st, storePath, storeExists, err = a.loadStoreIfExists()
-		if err != nil {
-			return err
-		}
-	}
-
 	pullCount := 0
 	for _, flagSet := range []bool{getUsername, getEmail, getNote, getRecovery, getTOTP} {
 		if flagSet {
@@ -250,17 +206,101 @@ func (a *App) cmdDerive(args []string) error {
 		}
 	}
 
-	if st != nil {
-		keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+	var (
+		rawAddr         string
+		explicitAccount string
+		normAddr        string
+		masterPW        string
+		st              *store.Store
+		storePath       string
+		storeExists     bool
+		keys            *crypto.StoreKeys
+		accountSeed     string
+		siteRow         *store.Row
+		payload         crypto.EnvelopePayload
+		siteExists      bool
+	)
+
+	step := 0
+	if !promptedAddr {
+		rawAddr = pos[0]
+		if len(pos) >= 2 {
+			explicitAccount = normalize.Account(pos[1])
+		}
+		var err error
+		normAddr, err = normalize.Address(rawAddr)
 		if err != nil {
 			return err
 		}
-		if storeExists {
-			allowDefault := !showInfo && pullCount == 0
-			accountSeed, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, allowDefault)
+		step = 1
+	}
+
+	for step < 3 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			var err error
+			rawAddr, err = a.Prompter.Address("Which site would you like to access?")
 			if err != nil {
 				return err
 			}
+			normAddr, err = normalize.Address(rawAddr)
+			if err != nil {
+				return err
+			}
+			step = 1
+
+		case 1:
+			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			var err error
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if promptedAddr {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+
+			if needsStateWrite {
+				st, storePath, storeExists, err = a.loadOrInitStore()
+			} else {
+				st, storePath, storeExists, err = a.loadStoreIfExists()
+			}
+			if err != nil {
+				return err
+			}
+			keys = nil
+			if st != nil {
+				keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+				if err != nil {
+					return err
+				}
+			}
+			step = 2
+
+		case 2:
+			accountSeed = explicitAccount
+			siteRow = nil
+			payload = crypto.EnvelopePayload{}
+			siteExists = false
+			if st != nil && storeExists {
+				a.setBackEnabled(true)
+				allowDefault := !showInfo && pullCount == 0
+				var err error
+				accountSeed, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, allowDefault)
+				if errors.Is(err, ui.ErrBack) {
+					step = 1
+					continue
+				}
+				if err != nil {
+					return err
+				}
+			}
+			step = 3
 		}
 	}
 
@@ -358,6 +398,7 @@ func (a *App) cmdDerive(args []string) error {
 	if siteExists && payload.SavedPassword != "" {
 		password = payload.SavedPassword
 	} else {
+		var err error
 		password, err = a.derivePasswordForRow(st, masterPW, normAddr, accountSeed, rulesetOverride, siteRow, payload, siteExists)
 		if err != nil {
 			return err

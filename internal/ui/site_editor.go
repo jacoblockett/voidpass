@@ -21,19 +21,20 @@ type siteMenuItem struct {
 }
 
 type siteMenuModel struct {
-	title        string
-	items        []siteMenuItem
-	cursor       int
-	theme        *huh.Theme
-	help         help.Model
-	selectedKey  string
-	clearedKey   string
-	wentBack     bool
-	exited       bool
-	done         bool
+	title       string
+	items       []siteMenuItem
+	cursor      int
+	theme       *huh.Theme
+	help        help.Model
+	showBack    bool
+	selectedKey string
+	clearedKey  string
+	wentBack    bool
+	exited      bool
+	done        bool
 }
 
-func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string) *siteMenuModel {
+func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool) *siteMenuModel {
 	items := buildSiteMenuItems(state, rulesetNames)
 	theme := huh.ThemeCharm()
 	h := help.New()
@@ -50,11 +51,12 @@ func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []st
 	}
 
 	return &siteMenuModel{
-		title:  fmt.Sprintf("Select a field to edit for %s:", siteLabel),
-		items:  items,
-		cursor: cursor,
-		theme:  theme,
-		help:   h,
+		title:    fmt.Sprintf("Select a field to edit for %s:", siteLabel),
+		items:    items,
+		cursor:   cursor,
+		theme:    theme,
+		help:     h,
+		showBack: allowBack,
 	}
 }
 
@@ -141,9 +143,11 @@ func (m *siteMenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.done = true
 		return m, tea.Quit
 	case tea.KeyShiftTab:
-		m.wentBack = true
-		m.done = true
-		return m, tea.Quit
+		if m.showBack {
+			m.wentBack = true
+			m.done = true
+			return m, tea.Quit
+		}
 	case tea.KeyUp:
 		m.move(-1)
 	case tea.KeyDown:
@@ -223,14 +227,16 @@ func (m *siteMenuModel) View() string {
 		key.NewBinding(key.WithKeys("down"), key.WithHelp("↓", "down")),
 		key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "edit")),
 		key.NewBinding(key.WithKeys("delete"), key.WithHelp("del", "clear")),
-		backKeyBind,
-		exitKeyBind,
 	}
+	if m.showBack {
+		binds = append(binds, backKeyBind)
+	}
+	binds = append(binds, exitKeyBind)
 	return body + "\n\n" + m.help.ShortHelpView(binds)
 }
 
-func runSiteMenu(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string) (selected, cleared string, err error) {
-	m := newSiteMenuModel(siteLabel, state, rulesetNames, startKey)
+func runSiteMenu(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool) (selected, cleared string, err error) {
+	m := newSiteMenuModel(siteLabel, state, rulesetNames, startKey, allowBack)
 	finalModel, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run()
 	if err != nil {
 		return "", "", err

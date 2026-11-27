@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/jacoblockett/voidpass/internal/crypto"
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 	"github.com/jacoblockett/voidpass/internal/store"
+	"github.com/jacoblockett/voidpass/internal/ui"
 	"github.com/spf13/pflag"
 )
 
@@ -34,47 +36,74 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		return err
 	}
 
-	var name string
-	if fs.NArg() >= 1 {
-		name = strings.TrimSpace(fs.Arg(0))
-	} else {
-		var err error
-		name, err = a.Prompter.Input("What would you like to name this ruleset?", true)
-		if err != nil {
-			return err
-		}
-	}
-	if err := validateRulesetName(name); err != nil {
-		return err
-	}
-
 	st, storePath, _, err := a.loadOrInitStore()
 	if err != nil {
 		return err
 	}
-	if _, exists := st.Rulesets[name]; exists {
-		return fmt.Errorf("ruleset %q already exists", name)
-	}
 
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
 		fs.Changed("at-least") || fs.Changed("at-most") || fs.Changed("ban")
+	promptedName := fs.NArg() == 0
 
-	var r ruleset.Ruleset
-	if !anyFlag {
-		r, err = a.Prompter.RulesetBuilder(nil)
-		if err != nil {
+	var (
+		name string
+		r    ruleset.Ruleset
+	)
+	step := 0
+	if !promptedName {
+		name = strings.TrimSpace(fs.Arg(0))
+		if err := validateRulesetName(name); err != nil {
 			return err
 		}
-	} else {
-		if length <= 0 {
-			length = 12
+		if _, exists := st.Rulesets[name]; exists {
+			return fmt.Errorf("ruleset %q already exists", name)
 		}
-		if charsetSpec == "" {
-			charsetSpec = "alnum-symbols"
-		}
-		r, err = buildRulesetFromFlags(length, charsetSpec, sameCharMax, atLeastList, atMostList, banChars)
-		if err != nil {
-			return err
+		step = 1
+	}
+
+	for step < 2 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			name, err = a.Prompter.Input("What would you like to name this ruleset?", true)
+			if err != nil {
+				return err
+			}
+			if err := validateRulesetName(name); err != nil {
+				return err
+			}
+			if _, exists := st.Rulesets[name]; exists {
+				return fmt.Errorf("ruleset %q already exists", name)
+			}
+			step = 1
+
+		case 1:
+			if !anyFlag {
+				a.setBackEnabled(a.backDepth > 0 || promptedName)
+				r, err = a.Prompter.RulesetBuilder(nil)
+				if errors.Is(err, ui.ErrBack) {
+					if promptedName {
+						step = 0
+						continue
+					}
+					return err
+				}
+				if err != nil {
+					return err
+				}
+			} else {
+				if length <= 0 {
+					length = 12
+				}
+				if charsetSpec == "" {
+					charsetSpec = "alnum-symbols"
+				}
+				r, err = buildRulesetFromFlags(length, charsetSpec, sameCharMax, atLeastList, atMostList, banChars)
+				if err != nil {
+					return err
+				}
+			}
+			step = 2
 		}
 	}
 
@@ -103,6 +132,7 @@ func (a *App) cmdGetRuleset(args []string) error {
 	if len(args) >= 1 {
 		name = strings.TrimSpace(args[0])
 	} else {
+		a.setBackEnabled(a.backDepth > 0)
 		name, err = a.Prompter.Select("Which ruleset would you like to view?", sortedRulesetNames(st))
 		if err != nil {
 			return err
@@ -185,94 +215,160 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		return noticef("no custom rulesets found")
 	}
 
-	var name string
-	if fs.NArg() >= 1 {
-		name = strings.TrimSpace(fs.Arg(0))
-	} else {
-		name, err = a.Prompter.Select("Which ruleset would you like to update?", sortedRulesetNames(st))
-		if err != nil {
-			return err
-		}
-	}
-	existing, ok := st.Rulesets[name]
-	if !ok {
-		return noticef("ruleset %q not found", name)
-	}
-
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
 		fs.Changed("at-least") || fs.Changed("at-most") || fs.Changed("ban")
+	promptedName := fs.NArg() == 0
 
-	updated := existing
-	if !anyFlag {
-		updated, err = a.Prompter.RulesetBuilder(&existing)
-		if err != nil {
-			return err
+	var (
+		name         string
+		existing     ruleset.Ruleset
+		updated      ruleset.Ruleset
+		builderSeed  *ruleset.Ruleset
+		masterPW     string
+		keys         *crypto.StoreKeys
+		refs         int
+	)
+
+	step := 0
+	if !promptedName {
+		name = strings.TrimSpace(fs.Arg(0))
+		var ok bool
+		existing, ok = st.Rulesets[name]
+		if !ok {
+			return noticef("ruleset %q not found", name)
 		}
-	} else {
-		if fs.Changed("length") {
-			updated.Length = length
-		}
-		if fs.Changed("charset") {
-			updated.Charset = ruleset.ResolveCharset(charsetSpec)
-		}
-		if fs.Changed("same-char-max") {
-			updated.SameCharMax = sameCharMax
-		}
-		if fs.Changed("at-least") {
-			updated.AtLeastConstraints = nil
-			for _, spec := range atLeastList {
-				c, err := ruleset.ParseConstraint("ALC", spec)
+		builderSeed = &existing
+		step = 1
+	}
+
+	for step < 4 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			name, err = a.Prompter.Select("Which ruleset would you like to update?", sortedRulesetNames(st))
+			if err != nil {
+				return err
+			}
+			var ok bool
+			existing, ok = st.Rulesets[name]
+			if !ok {
+				return noticef("ruleset %q not found", name)
+			}
+			builderSeed = &existing
+			step = 1
+
+		case 1:
+			updated = existing
+			if !anyFlag {
+				a.setBackEnabled(a.backDepth > 0 || promptedName)
+				updated, err = a.Prompter.RulesetBuilder(builderSeed)
+				if errors.Is(err, ui.ErrBack) {
+					if promptedName {
+						step = 0
+						continue
+					}
+					return err
+				}
 				if err != nil {
 					return err
 				}
-				updated.AtLeastConstraints = append(updated.AtLeastConstraints, c)
-			}
-		}
-		if fs.Changed("at-most") || fs.Changed("ban") {
-			if fs.Changed("at-most") {
-				updated.AtMostConstraints = nil
-				for _, spec := range atMostList {
-					c, err := ruleset.ParseConstraint("AMC", spec)
-					if err != nil {
-						return err
+				saved := updated
+				builderSeed = &saved
+			} else {
+				if fs.Changed("length") {
+					updated.Length = length
+				}
+				if fs.Changed("charset") {
+					updated.Charset = ruleset.ResolveCharset(charsetSpec)
+				}
+				if fs.Changed("same-char-max") {
+					updated.SameCharMax = sameCharMax
+				}
+				if fs.Changed("at-least") {
+					updated.AtLeastConstraints = nil
+					for _, spec := range atLeastList {
+						c, err := ruleset.ParseConstraint("ALC", spec)
+						if err != nil {
+							return err
+						}
+						updated.AtLeastConstraints = append(updated.AtLeastConstraints, c)
 					}
-					updated.AtMostConstraints = append(updated.AtMostConstraints, c)
+				}
+				if fs.Changed("at-most") || fs.Changed("ban") {
+					if fs.Changed("at-most") {
+						updated.AtMostConstraints = nil
+						for _, spec := range atMostList {
+							c, err := ruleset.ParseConstraint("AMC", spec)
+							if err != nil {
+								return err
+							}
+							updated.AtMostConstraints = append(updated.AtMostConstraints, c)
+						}
+					}
+					if fs.Changed("ban") && banChars != "" {
+						updated.AtMostConstraints = append(updated.AtMostConstraints, ruleset.IterationConstraint{
+							Type:       "AMC",
+							Iterations: 0,
+							Charset:    ruleset.DedupeString(banChars),
+						})
+					}
 				}
 			}
-			if fs.Changed("ban") && banChars != "" {
-				updated.AtMostConstraints = append(updated.AtMostConstraints, ruleset.IterationConstraint{
-					Type:       "AMC",
-					Iterations: 0,
-					Charset:    ruleset.DedupeString(banChars),
-				})
+
+			if err := ruleset.CheckSatisfiable(updated); err != nil {
+				return fmt.Errorf("updated ruleset %q is unsatisfiable: %w", name, err)
 			}
-		}
-	}
+			if force {
+				step = 4
+			} else {
+				step = 2
+			}
 
-	if err := ruleset.CheckSatisfiable(updated); err != nil {
-		return fmt.Errorf("updated ruleset %q is unsatisfiable: %w", name, err)
-	}
+		case 2:
+			a.setBackEnabled(a.backDepth > 0 || promptedName || !anyFlag)
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if !anyFlag {
+					step = 1
+					continue
+				}
+				if promptedName {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			if err != nil {
+				return err
+			}
+			refs = st.CountRealRulesetRefs(keys, name)
+			if refs > 0 {
+				step = 3
+			} else {
+				step = 4
+			}
 
-	if !force {
-		masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-		if err != nil {
-			return err
-		}
-		keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
-		if err != nil {
-			return err
-		}
-		if refs := st.CountRealRulesetRefs(keys, name); refs > 0 {
+		case 3:
+			a.setBackEnabled(true)
 			ok, err := a.Prompter.Confirm(
 				fmt.Sprintf("%d site(s) reference ruleset %q. Update anyway?", refs, name),
 				"Updating constraints will change the derived password for every bound site.",
 			)
+			if errors.Is(err, ui.ErrBack) {
+				step = 2
+				continue
+			}
 			if err != nil {
 				return err
 			}
 			if !ok {
 				return noticef("update canceled: %d active site(s) reference %q (pass --force to update anyway)", refs, name)
 			}
+			step = 4
 		}
 	}
 
@@ -302,22 +398,48 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 		return noticef("no custom rulesets found")
 	}
 
-	var name string
-	if fs.NArg() >= 1 {
+	promptedName := fs.NArg() == 0
+	var (
+		name     string
+		masterPW string
+	)
+	step := 0
+	if !promptedName {
 		name = strings.TrimSpace(fs.Arg(0))
-	} else {
-		name, err = a.Prompter.Select("Which ruleset would you like to delete?", sortedRulesetNames(st))
-		if err != nil {
-			return err
+		if _, ok := st.Rulesets[name]; !ok {
+			return noticef("ruleset %q not found", name)
 		}
-	}
-	if _, ok := st.Rulesets[name]; !ok {
-		return noticef("ruleset %q not found", name)
+		step = 1
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
+	for step < 2 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			name, err = a.Prompter.Select("Which ruleset would you like to delete?", sortedRulesetNames(st))
+			if err != nil {
+				return err
+			}
+			if _, ok := st.Rulesets[name]; !ok {
+				return noticef("ruleset %q not found", name)
+			}
+			step = 1
+
+		case 1:
+			a.setBackEnabled(a.backDepth > 0 || promptedName)
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if promptedName {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			step = 2
+		}
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {

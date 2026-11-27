@@ -44,10 +44,13 @@ func (m *navModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.done = true
 			return m, tea.Quit
 		case tea.KeyShiftTab:
-			if m.showBack && (m.firstField == nil || m.form.GetFocusedField() == m.firstField) {
-				m.wentBack = true
-				m.done = true
-				return m, tea.Quit
+			if m.firstField == nil || m.form.GetFocusedField() == m.firstField {
+				if m.showBack {
+					m.wentBack = true
+					m.done = true
+					return m, tea.Quit
+				}
+				return m, nil
 			}
 		case tea.KeyEnter:
 			if m.completeFirstEnter != nil && m.form.GetFocusedField() == m.firstField && m.completeFirstEnter() {

@@ -10,7 +10,7 @@ import (
 
 func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	// With 0 custom rulesets, Ruleset (idx 0) and divider (idx 8) are disabled.
-	m := newSiteMenuModel("example.com", SitePromptInput{}, nil, "")
+	m := newSiteMenuModel("example.com", SitePromptInput{}, nil, "", true)
 	if m.items[m.cursor].key != "expires" {
 		t.Fatalf("expected initial cursor on expires, got %q", m.items[m.cursor].key)
 	}
@@ -28,9 +28,14 @@ func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	}
 
 	// With custom rulesets available, Save wraps to ruleset and ruleset wraps to Save.
-	mWithRS := newSiteMenuModel("example.com", SitePromptInput{}, []string{"bank"}, "")
+	mWithRS := newSiteMenuModel("example.com", SitePromptInput{}, []string{"bank"}, "", false)
 	if mWithRS.items[mWithRS.cursor].key != "ruleset" {
 		t.Fatalf("expected initial cursor on ruleset, got %q", mWithRS.items[mWithRS.cursor].key)
+	}
+	// When allowBack is false, Shift+Tab must NOT exit or abort the menu.
+	mWithRS.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	if mWithRS.done || mWithRS.wentBack || mWithRS.exited {
+		t.Fatalf("expected Shift+Tab to be ignored when allowBack is false")
 	}
 	mWithRS.Update(tea.KeyMsg{Type: tea.KeyUp})
 	if mWithRS.items[mWithRS.cursor].key != "save" {

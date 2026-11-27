@@ -32,16 +32,31 @@ func (a *App) promptSiteAddress(pos []string, question string) (string, string, 
 	return addr, "", nil
 }
 
-func (a *App) promptSavedPasswordCLI() (string, error) {
-	printWarning(a.Stderr, shortSavedPasswordWarning)
-	ok, err := a.Prompter.Confirm("Store a fixed password on disk for this site?", shortSavedPasswordWarning)
-	if err != nil {
-		return "", err
+func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
+	step := 0
+	for {
+		switch step {
+		case 0:
+			a.setBackEnabled(allowBack)
+			printWarning(a.Stderr, shortSavedPasswordWarning)
+			ok, err := a.Prompter.Confirm("Store a fixed password on disk for this site?", shortSavedPasswordWarning)
+			if err != nil {
+				return "", err
+			}
+			if !ok {
+				return "", noticef("password was not saved to disk")
+			}
+			step = 1
+		case 1:
+			a.setBackEnabled(true)
+			pw, err := a.Prompter.Secret("Enter the password to save for this site:", warnStyle.Render(shortSavedPasswordWarning))
+			if errors.Is(err, ui.ErrBack) {
+				step = 0
+				continue
+			}
+			return pw, err
+		}
 	}
-	if !ok {
-		return "", noticef("password was not saved to disk")
-	}
-	return a.Prompter.Secret("Enter the password to save for this site:", warnStyle.Render(shortSavedPasswordWarning))
 }
 
 func (a *App) cmdCreateSite(args []string) error {
@@ -71,14 +86,8 @@ func (a *App) cmdCreateSite(args []string) error {
 		return err
 	}
 
-	rawAddr, positionalAcct, err := a.promptSiteAddress(fs.Args(), "Which site would you like to create a recipe for?")
-	if err != nil {
-		return err
-	}
-	normAddr, err := normalize.Address(rawAddr)
-	if err != nil {
-		return err
-	}
+	pos := fs.Args()
+	promptedAddr := len(pos) == 0
 
 	st, storePath, _, err := a.loadOrInitStore()
 	if err != nil {
@@ -88,71 +97,154 @@ func (a *App) cmdCreateSite(args []string) error {
 	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
 		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") ||
 		fs.Changed("totp") || fs.Changed("save-password")
+	interactiveEditor := !anyFlag && a.Prompter.IsInteractive()
+	interactiveStep1 := interactiveEditor || savePassword
 
-	// Pre-populate Username or Email if a positional account argument was passed.
-	initUser := strings.TrimSpace(usernameFlag)
-	initEmail := strings.TrimSpace(emailFlag)
-	if positionalAcct != "" && initUser == "" && initEmail == "" {
-		if strings.Contains(positionalAcct, "@") {
-			initEmail = positionalAcct
-		} else {
-			initUser = positionalAcct
-		}
-	}
+	var (
+		rawAddr        string
+		positionalAcct string
+		normAddr       string
+		editorState    ui.SitePromptInput
+		editorInited   bool
+		payload        crypto.EnvelopePayload
+		boundRuleset   string
+		masterPW       string
+	)
 
-	var payload crypto.EnvelopePayload
-	if !anyFlag && a.Prompter.IsInteractive() {
-		initial := ui.SitePromptInput{
-			Username: initUser,
-			Email:    initEmail,
+	step := 0
+	if !promptedAddr {
+		rawAddr = pos[0]
+		if len(pos) >= 2 {
+			positionalAcct = normalize.Account(pos[1])
 		}
-		edited, err := a.Prompter.SiteEditor(normAddr, initial, sortedRulesetNames(st))
+		normAddr, err = normalize.Address(rawAddr)
 		if err != nil {
 			return err
 		}
-		rulesetName = edited.Ruleset
-		payload.Expires = edited.Expires
-		payload.Username = edited.Username
-		payload.Email = edited.Email
-		payload.SavedPassword = edited.SavedPassword
-		payload.Note = edited.Note
-		payload.RecoveryCodes = edited.RecoveryCodes
-		payload.TOTP = edited.TOTP
-	} else {
-		if rulesetName != "" {
-			if _, ok := st.Rulesets[rulesetName]; !ok {
-				return fmt.Errorf("ruleset %q not found", rulesetName)
-			}
-		}
-		if expiresFlag != "" {
-			sp, err := duration.Parse(expiresFlag)
+		step = 1
+	}
+
+	for step < 3 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			rawAddr, positionalAcct, err = a.promptSiteAddress(nil, "Which site would you like to create a recipe for?")
 			if err != nil {
 				return err
 			}
-			payload.Expires = sp.String()
-		}
-		payload.Username = initUser
-		payload.Email = initEmail
-		if noteFlag != "" {
-			noteText, err := resolveNoteInput(noteFlag)
+			normAddr, err = normalize.Address(rawAddr)
 			if err != nil {
 				return err
 			}
-			payload.Note = noteText
-		}
-		payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
-		if totpFlag != "" {
-			if _, err := totp.Parse(totpFlag); err != nil {
+			editorInited = false
+			step = 1
+
+		case 1:
+			initUser := strings.TrimSpace(usernameFlag)
+			initEmail := strings.TrimSpace(emailFlag)
+			if positionalAcct != "" && initUser == "" && initEmail == "" {
+				if strings.Contains(positionalAcct, "@") {
+					initEmail = positionalAcct
+				} else {
+					initUser = positionalAcct
+				}
+			}
+
+			payload = crypto.EnvelopePayload{}
+			boundRuleset = rulesetName
+			if interactiveEditor {
+				if !editorInited {
+					editorState = ui.SitePromptInput{
+						Username: initUser,
+						Email:    initEmail,
+					}
+					editorInited = true
+				}
+				a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+				edited, err := a.Prompter.SiteEditor(normAddr, editorState, sortedRulesetNames(st))
+				if errors.Is(err, ui.ErrBack) {
+					if promptedAddr {
+						step = 0
+						continue
+					}
+					return err
+				}
+				if err != nil {
+					return err
+				}
+				editorState = edited
+				boundRuleset = edited.Ruleset
+				payload.Expires = edited.Expires
+				payload.Username = edited.Username
+				payload.Email = edited.Email
+				payload.SavedPassword = edited.SavedPassword
+				payload.Note = edited.Note
+				payload.RecoveryCodes = edited.RecoveryCodes
+				payload.TOTP = edited.TOTP
+			} else {
+				if rulesetName != "" {
+					if _, ok := st.Rulesets[rulesetName]; !ok {
+						return fmt.Errorf("ruleset %q not found", rulesetName)
+					}
+				}
+				if expiresFlag != "" {
+					sp, err := duration.Parse(expiresFlag)
+					if err != nil {
+						return err
+					}
+					payload.Expires = sp.String()
+				}
+				payload.Username = initUser
+				payload.Email = initEmail
+				if noteFlag != "" {
+					noteText, err := resolveNoteInput(noteFlag)
+					if err != nil {
+						return err
+					}
+					payload.Note = noteText
+				}
+				payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
+				if totpFlag != "" {
+					if _, err := totp.Parse(totpFlag); err != nil {
+						return err
+					}
+					payload.TOTP = strings.TrimSpace(totpFlag)
+				}
+				if savePassword {
+					savedPW, err := a.promptSavedPasswordCLI(a.backDepth > 0 || promptedAddr)
+					if errors.Is(err, ui.ErrBack) {
+						if promptedAddr {
+							step = 0
+							continue
+						}
+						return err
+					}
+					if err != nil {
+						return err
+					}
+					payload.SavedPassword = savedPW
+				}
+			}
+			step = 2
+
+		case 2:
+			a.setBackEnabled(a.backDepth > 0 || promptedAddr || interactiveStep1)
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if interactiveStep1 {
+					step = 1
+					continue
+				}
+				if promptedAddr {
+					step = 0
+					continue
+				}
 				return err
 			}
-			payload.TOTP = strings.TrimSpace(totpFlag)
-		}
-		if savePassword {
-			savedPW, err := a.promptSavedPasswordCLI()
 			if err != nil {
 				return err
 			}
-			payload.SavedPassword = savedPW
+			step = 3
 		}
 	}
 
@@ -160,10 +252,6 @@ func (a *App) cmdCreateSite(args []string) error {
 	key := normalize.Key(normAddr, seed)
 	label := normalize.DisplayLabel(normAddr, seed)
 
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
-	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {
 		return err
@@ -180,7 +268,7 @@ func (a *App) cmdCreateSite(args []string) error {
 	if err := crypto.RandomBytes(rotSalt[:]); err != nil {
 		return err
 	}
-	if err := st.UpsertSite(keys, lid, rotSalt, a.now().Unix(), rulesetName, payload); err != nil {
+	if err := st.UpsertSite(keys, lid, rotSalt, a.now().Unix(), boundRuleset, payload); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {
@@ -197,36 +285,90 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to inspect?")
-	if err != nil {
-		return err
-	}
-	normAddr, err := normalize.Address(rawAddr)
-	if err != nil {
-		return err
+	pos := fs.Args()
+	promptedAddr := len(pos) == 0
+
+	var (
+		rawAddr         string
+		explicitAccount string
+		normAddr        string
+		st              *store.Store
+		exists          bool
+		keys            *crypto.StoreKeys
+		accountSeed     string
+		row             *store.Row
+		payload         crypto.EnvelopePayload
+		found           bool
+		err             error
+	)
+
+	step := 0
+	if !promptedAddr {
+		rawAddr = pos[0]
+		if len(pos) >= 2 {
+			explicitAccount = normalize.Account(pos[1])
+		}
+		normAddr, err = normalize.Address(rawAddr)
+		if err != nil {
+			return err
+		}
+		step = 1
 	}
 
-	st, _, exists, err := a.loadStoreIfExists()
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+	for step < 3 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to inspect?")
+			if err != nil {
+				return err
+			}
+			normAddr, err = normalize.Address(rawAddr)
+			if err != nil {
+				return err
+			}
+			step = 1
+
+		case 1:
+			st, _, exists, err = a.loadStoreIfExists()
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+			}
+			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if promptedAddr {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			if err != nil {
+				return err
+			}
+			step = 2
+
+		case 2:
+			a.setBackEnabled(true)
+			accountSeed, row, payload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+			if errors.Is(err, ui.ErrBack) {
+				step = 1
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			step = 3
+		}
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
-	}
-	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
-	if err != nil {
-		return err
-	}
-
-	accountSeed, row, payload, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
-	if err != nil {
-		return err
-	}
 	if !found {
 		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
 	}
@@ -282,65 +424,8 @@ func (a *App) cmdUpdateSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to update?")
-	if err != nil {
-		return err
-	}
-	normAddr, err := normalize.Address(rawAddr)
-	if err != nil {
-		return err
-	}
-
-	st, storePath, exists, err := a.loadOrInitStore()
-	if err != nil {
-		return err
-	}
-
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
-	}
-	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
-	if err != nil {
-		return err
-	}
-
-	var (
-		oldSeed      = explicitAccount
-		existingRow  *store.Row
-		oldPayload   crypto.EnvelopePayload
-		rotSalt      [crypto.RotSaltSize]byte
-		rotatedAt    int64
-		boundRuleset string
-		payload      crypto.EnvelopePayload
-		found        bool
-	)
-
-	if exists {
-		oldSeed, existingRow, oldPayload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
-		if err != nil {
-			return err
-		}
-		if found {
-			rotSalt = existingRow.RotSalt
-			rotatedAt = existingRow.RotatedAt
-			boundRuleset = existingRow.Ruleset
-			payload = oldPayload
-		}
-	}
-	if !found {
-		if err := crypto.RandomBytes(rotSalt[:]); err != nil {
-			return err
-		}
-		rotatedAt = a.now().Unix()
-		if explicitAccount != "" {
-			if strings.Contains(explicitAccount, "@") {
-				payload.Email = explicitAccount
-			} else {
-				payload.Username = explicitAccount
-			}
-		}
-	}
+	pos := fs.Args()
+	promptedAddr := len(pos) == 0
 
 	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
 		fs.Changed("clear-username") || fs.Changed("email") || fs.Changed("clear-email") ||
@@ -348,155 +433,305 @@ func (a *App) cmdUpdateSite(args []string) error {
 		fs.Changed("recovery") || fs.Changed("add-recovery") || fs.Changed("clear-recovery") ||
 		fs.Changed("totp") || fs.Changed("clear-totp") || fs.Changed("clear-ruleset") ||
 		fs.Changed("clear-expires") || fs.Changed("save-password") || fs.Changed("clear-saved-password")
+	interactiveEditor := !anyFlag && a.Prompter.IsInteractive()
 
-	if !anyFlag && a.Prompter.IsInteractive() {
-		initial := ui.SitePromptInput{
-			Ruleset:       boundRuleset,
-			Expires:       payload.Expires,
-			Username:      payload.Username,
-			Email:         payload.Email,
-			SavedPassword: payload.SavedPassword,
-			Note:          payload.Note,
-			RecoveryCodes: payload.RecoveryCodes,
-			TOTP:          payload.TOTP,
-		}
-		edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, oldSeed), initial, sortedRulesetNames(st))
-		if err != nil {
-			return err
-		}
-		boundRuleset = edited.Ruleset
-		payload.Expires = edited.Expires
-		payload.Username = edited.Username
-		payload.Email = edited.Email
-		payload.SavedPassword = edited.SavedPassword
-		payload.Note = edited.Note
-		payload.RecoveryCodes = edited.RecoveryCodes
-		payload.TOTP = edited.TOTP
-	} else {
-		if clearRuleset {
-			boundRuleset = ""
-		}
-		if fs.Changed("ruleset") {
-			if rulesetName != "" {
-				if _, ok := st.Rulesets[rulesetName]; !ok {
-					return fmt.Errorf("ruleset %q not found", rulesetName)
-				}
-			}
-			boundRuleset = rulesetName
-		}
-
-		if clearExpires {
-			payload.Expires = ""
-		}
-		if fs.Changed("expires") {
-			sp, err := duration.Parse(expiresFlag)
-			if err != nil {
-				return err
-			}
-			payload.Expires = sp.String()
-		}
-
-		if clearUsername {
-			payload.Username = ""
-		}
-		if fs.Changed("username") {
-			payload.Username = strings.TrimSpace(usernameFlag)
-		}
-
-		if clearEmail {
-			payload.Email = ""
-		}
-		if fs.Changed("email") {
-			payload.Email = strings.TrimSpace(emailFlag)
-		}
-
-		if clearNote {
-			payload.Note = ""
-		}
-		if fs.Changed("note") {
-			txt, err := resolveNoteInput(noteFlag)
-			if err != nil {
-				return err
-			}
-			payload.Note = txt
-		}
-		if fs.Changed("append-note") {
-			txt, err := resolveNoteInput(appendNote)
-			if err != nil {
-				return err
-			}
-			if payload.Note == "" {
-				payload.Note = txt
-			} else {
-				payload.Note = payload.Note + "\n" + txt
-			}
-		}
-
-		if clearRecovery {
-			payload.RecoveryCodes = nil
-		}
-		if fs.Changed("recovery") {
-			payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
-		}
-		if fs.Changed("add-recovery") {
-			payload.RecoveryCodes = append(payload.RecoveryCodes, parseRecoveryFlags(addRecovery)...)
-		}
-
-		if clearTOTP {
-			payload.TOTP = ""
-		}
-		if fs.Changed("totp") {
-			if _, err := totp.Parse(totpFlag); err != nil {
-				return err
-			}
-			payload.TOTP = strings.TrimSpace(totpFlag)
-		}
-
-		if clearSavedPassword {
-			payload.SavedPassword = ""
-		}
-		if savePassword {
-			savedPW, err := a.promptSavedPasswordCLI()
-			if err != nil {
-				return err
-			}
-			payload.SavedPassword = savedPW
-		}
+	st, storePath, exists, err := a.loadOrInitStore()
+	if err != nil {
+		return err
 	}
 
-	newSeed := normalize.AccountSeed(payload.Username, payload.Email)
-	newKey := normalize.Key(normAddr, newSeed)
-	newLID := keys.LookupID(newKey)
-	label := normalize.DisplayLabel(normAddr, newSeed)
+	var (
+		rawAddr         string
+		explicitAccount string
+		normAddr        string
+		masterPW        string
+		keys            *crypto.StoreKeys
+		oldSeed         string
+		existingRow     *store.Row
+		oldPayload      crypto.EnvelopePayload
+		rotSalt         [crypto.RotSaltSize]byte
+		rotatedAt       int64
+		boundRuleset    string
+		payload         crypto.EnvelopePayload
+		found           bool
+		promptedAccount bool
+		editorState     ui.SitePromptInput
+		editorInited    bool
+		newSeed         string
+		newLID          [crypto.LookupIDSize]byte
+		label           string
+	)
 
-	// Guard: if updating an existing derived site changes its password seed,
-	// give the user the 3-way choice (save current password / continue & copy old password / cancel).
-	if found && oldPayload.SavedPassword == "" && payload.SavedPassword == "" && oldSeed != newSeed {
-		changedField := changedSeedFieldName(oldPayload, payload)
-		currentPW, err := a.derivePasswordForRow(st, masterPW, normAddr, oldSeed, "", existingRow, oldPayload, true)
+	step := 0
+	if !promptedAddr {
+		rawAddr = pos[0]
+		if len(pos) >= 2 {
+			explicitAccount = normalize.Account(pos[1])
+		}
+		normAddr, err = normalize.Address(rawAddr)
 		if err != nil {
 			return err
 		}
-		choice, err := a.Prompter.SeedChangeChoice(changedField)
-		if errors.Is(err, ui.ErrBack) || choice == "cancel" || choice == "" {
-			return noticef("update canceled")
-		}
-		if err != nil {
-			return err
-		}
-		switch choice {
-		case "save":
-			payload.SavedPassword = currentPW
-		case "continue":
-			if a.CopyToClipboard != nil {
-				if err := a.CopyToClipboard(currentPW); err != nil {
-					printWarning(a.Stderr, fmt.Sprintf("could not copy previous password to clipboard: %v", err))
-				} else {
-					fmt.Fprintln(a.Stderr, "Previous password copied to clipboard.")
+		step = 1
+	}
+
+	for step < 5 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to update?")
+			if err != nil {
+				return err
+			}
+			normAddr, err = normalize.Address(rawAddr)
+			if err != nil {
+				return err
+			}
+			step = 1
+
+		case 1:
+			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if promptedAddr {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			if err != nil {
+				return err
+			}
+			step = 2
+
+		case 2:
+			oldSeed = explicitAccount
+			existingRow = nil
+			oldPayload = crypto.EnvelopePayload{}
+			found = false
+			promptedAccount = false
+			boundRuleset = ""
+			payload = crypto.EnvelopePayload{}
+			if exists {
+				if explicitAccount == "" && len(st.FindSitesByAddress(keys, normAddr)) > 1 {
+					promptedAccount = true
+				}
+				a.setBackEnabled(true)
+				oldSeed, existingRow, oldPayload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+				if errors.Is(err, ui.ErrBack) {
+					step = 1
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if found {
+					rotSalt = existingRow.RotSalt
+					rotatedAt = existingRow.RotatedAt
+					boundRuleset = existingRow.Ruleset
+					payload = oldPayload
 				}
 			}
-		default:
-			return noticef("update canceled")
+			if !found {
+				if err := crypto.RandomBytes(rotSalt[:]); err != nil {
+					return err
+				}
+				rotatedAt = a.now().Unix()
+				if explicitAccount != "" {
+					if strings.Contains(explicitAccount, "@") {
+						payload.Email = explicitAccount
+					} else {
+						payload.Username = explicitAccount
+					}
+				}
+			}
+			editorInited = false
+			step = 3
+
+		case 3:
+			if interactiveEditor {
+				if !editorInited {
+					editorState = ui.SitePromptInput{
+						Ruleset:       boundRuleset,
+						Expires:       payload.Expires,
+						Username:      payload.Username,
+						Email:         payload.Email,
+						SavedPassword: payload.SavedPassword,
+						Note:          payload.Note,
+						RecoveryCodes: payload.RecoveryCodes,
+						TOTP:          payload.TOTP,
+					}
+					editorInited = true
+				}
+				a.setBackEnabled(true)
+				edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, oldSeed), editorState, sortedRulesetNames(st))
+				if errors.Is(err, ui.ErrBack) {
+					if promptedAccount {
+						step = 2
+					} else {
+						step = 1
+					}
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				editorState = edited
+				boundRuleset = edited.Ruleset
+				payload.Expires = edited.Expires
+				payload.Username = edited.Username
+				payload.Email = edited.Email
+				payload.SavedPassword = edited.SavedPassword
+				payload.Note = edited.Note
+				payload.RecoveryCodes = edited.RecoveryCodes
+				payload.TOTP = edited.TOTP
+			} else {
+				if clearRuleset {
+					boundRuleset = ""
+				}
+				if fs.Changed("ruleset") {
+					if rulesetName != "" {
+						if _, ok := st.Rulesets[rulesetName]; !ok {
+							return fmt.Errorf("ruleset %q not found", rulesetName)
+						}
+					}
+					boundRuleset = rulesetName
+				}
+
+				if clearExpires {
+					payload.Expires = ""
+				}
+				if fs.Changed("expires") {
+					sp, err := duration.Parse(expiresFlag)
+					if err != nil {
+						return err
+					}
+					payload.Expires = sp.String()
+				}
+
+				if clearUsername {
+					payload.Username = ""
+				}
+				if fs.Changed("username") {
+					payload.Username = strings.TrimSpace(usernameFlag)
+				}
+
+				if clearEmail {
+					payload.Email = ""
+				}
+				if fs.Changed("email") {
+					payload.Email = strings.TrimSpace(emailFlag)
+				}
+
+				if clearNote {
+					payload.Note = ""
+				}
+				if fs.Changed("note") {
+					txt, err := resolveNoteInput(noteFlag)
+					if err != nil {
+						return err
+					}
+					payload.Note = txt
+				}
+				if fs.Changed("append-note") {
+					txt, err := resolveNoteInput(appendNote)
+					if err != nil {
+						return err
+					}
+					if payload.Note == "" {
+						payload.Note = txt
+					} else {
+						payload.Note = payload.Note + "\n" + txt
+					}
+				}
+
+				if clearRecovery {
+					payload.RecoveryCodes = nil
+				}
+				if fs.Changed("recovery") {
+					payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
+				}
+				if fs.Changed("add-recovery") {
+					payload.RecoveryCodes = append(payload.RecoveryCodes, parseRecoveryFlags(addRecovery)...)
+				}
+
+				if clearTOTP {
+					payload.TOTP = ""
+				}
+				if fs.Changed("totp") {
+					if _, err := totp.Parse(totpFlag); err != nil {
+						return err
+					}
+					payload.TOTP = strings.TrimSpace(totpFlag)
+				}
+
+				if clearSavedPassword {
+					payload.SavedPassword = ""
+				}
+				if savePassword {
+					savedPW, err := a.promptSavedPasswordCLI(true)
+					if errors.Is(err, ui.ErrBack) {
+						if promptedAccount {
+							step = 2
+						} else {
+							step = 1
+						}
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					payload.SavedPassword = savedPW
+				}
+			}
+
+			newSeed = normalize.AccountSeed(payload.Username, payload.Email)
+			newKey := normalize.Key(normAddr, newSeed)
+			newLID = keys.LookupID(newKey)
+			label = normalize.DisplayLabel(normAddr, newSeed)
+			step = 4
+
+		case 4:
+			// Guard: if updating an existing derived site changes its password seed,
+			// give the user the 3-way choice (save current password / continue & copy old password / cancel).
+			if found && oldPayload.SavedPassword == "" && payload.SavedPassword == "" && oldSeed != newSeed {
+				changedField := changedSeedFieldName(oldPayload, payload)
+				currentPW, err := a.derivePasswordForRow(st, masterPW, normAddr, oldSeed, "", existingRow, oldPayload, true)
+				if err != nil {
+					return err
+				}
+				a.setBackEnabled(interactiveEditor)
+				choice, err := a.Prompter.SeedChangeChoice(changedField)
+				if errors.Is(err, ui.ErrBack) {
+					if interactiveEditor {
+						step = 3
+						continue
+					}
+					return noticef("update canceled")
+				}
+				if err != nil {
+					return err
+				}
+				switch choice {
+				case "save":
+					payload.SavedPassword = currentPW
+				case "continue":
+					if a.CopyToClipboard != nil {
+						if err := a.CopyToClipboard(currentPW); err != nil {
+							printWarning(a.Stderr, fmt.Sprintf("could not copy previous password to clipboard: %v", err))
+						} else {
+							fmt.Fprintln(a.Stderr, "Previous password copied to clipboard.")
+						}
+					}
+				default:
+					return noticef("update canceled")
+				}
+			}
+			step = 5
 		}
 	}
 
@@ -545,52 +780,176 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 
-	rawAddr, explicitAccount, err := a.promptSiteAddress(fs.Args(), "Which site would you like to delete?")
-	if err != nil {
-		return err
+	pos := fs.Args()
+	promptedAddr := len(pos) == 0
+
+	var (
+		rawAddr         string
+		explicitAccount string
+		normAddr        string
+		st              *store.Store
+		storePath       string
+		exists          bool
+		keys            *crypto.StoreKeys
+		err             error
+	)
+
+	type deleteTarget struct {
+		lid   [crypto.LookupIDSize]byte
+		label string
 	}
-	normAddr, err := normalize.Address(rawAddr)
-	if err != nil {
-		return err
+	var targets []deleteTarget
+
+	step := 0
+	if !promptedAddr {
+		rawAddr = pos[0]
+		if len(pos) >= 2 {
+			explicitAccount = normalize.Account(pos[1])
+		}
+		normAddr, err = normalize.Address(rawAddr)
+		if err != nil {
+			return err
+		}
+		step = 1
 	}
 
-	st, storePath, exists, err := a.loadStoreIfExists()
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+	for step < 3 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to delete?")
+			if err != nil {
+				return err
+			}
+			normAddr, err = normalize.Address(rawAddr)
+			if err != nil {
+				return err
+			}
+			step = 1
+
+		case 1:
+			st, storePath, exists, err = a.loadStoreIfExists()
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+			}
+			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
+			if errors.Is(err, ui.ErrBack) {
+				if promptedAddr {
+					step = 0
+					continue
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			if err != nil {
+				return err
+			}
+			step = 2
+
+		case 2:
+			targets = nil
+			if explicitAccount != "" {
+				accountSeed, row, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+				if err != nil {
+					return err
+				}
+				if !found {
+					return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+				}
+				targets = append(targets, deleteTarget{
+					lid:   row.LookupID,
+					label: normalize.DisplayLabel(normAddr, accountSeed),
+				})
+				step = 3
+				continue
+			}
+
+			matches := st.FindSitesByAddress(keys, normAddr)
+			if len(matches) == 0 {
+				return noticef("no local recipe stored for %s", normAddr)
+			}
+			if len(matches) == 1 {
+				m := matches[0]
+				seed := normalize.AccountSeed(m.Payload.Username, m.Payload.Email)
+				targets = append(targets, deleteTarget{
+					lid:   m.Row.LookupID,
+					label: normalize.DisplayLabel(normAddr, seed),
+				})
+				step = 3
+				continue
+			}
+
+			if !a.Prompter.IsInteractive() {
+				names := make([]string, len(matches))
+				for i, m := range matches {
+					names[i] = normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
+				}
+				return noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
+			}
+
+			options := make([]string, 0, len(matches))
+			byOption := make(map[string]store.SiteMatch, len(matches))
+			for _, m := range matches {
+				opt := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
+				options = append(options, opt)
+				byOption[opt] = m
+			}
+
+			a.setBackEnabled(true)
+			selected, err := a.Prompter.MultiSelect(
+				fmt.Sprintf("Multiple accounts exist for %s. Select which accounts to delete:", normAddr),
+				options,
+			)
+			if errors.Is(err, ui.ErrBack) {
+				step = 1
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if len(selected) == 0 {
+				return noticef("no accounts selected for deletion")
+			}
+			for _, opt := range selected {
+				m := byOption[opt]
+				seed := normalize.AccountSeed(m.Payload.Username, m.Payload.Email)
+				targets = append(targets, deleteTarget{
+					lid:   m.Row.LookupID,
+					label: normalize.DisplayLabel(normAddr, seed),
+				})
+			}
+			step = 3
+		}
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-	if err != nil {
-		return err
+	deletedCount := 0
+	for _, tgt := range targets {
+		deleted, err := st.DeleteSite(keys, tgt.lid)
+		if err != nil {
+			return err
+		}
+		if deleted {
+			deletedCount++
+		}
 	}
-	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
-	if err != nil {
-		return err
-	}
-
-	accountSeed, row, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
-	if err != nil {
-		return err
-	}
-	label := normalize.DisplayLabel(normAddr, accountSeed)
-	if !found {
-		return noticef("no local recipe stored for %s", label)
-	}
-
-	deleted, err := st.DeleteSite(keys, row.LookupID)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return noticef("no local recipe stored for %s", label)
+	if deletedCount == 0 {
+		return noticef("no local recipe stored for %s", normAddr)
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Deleted local recipe for %s (reverted to stateless derivation).\n", label)
+	if deletedCount == 1 {
+		fmt.Fprintf(a.Stdout, "Deleted local recipe for %s (reverted to stateless derivation).\n", targets[0].label)
+	} else {
+		fmt.Fprintf(a.Stdout, "Deleted %d local recipes for %s (reverted to stateless derivation).\n", deletedCount, normAddr)
+	}
 	return nil
 }
 

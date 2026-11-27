@@ -36,6 +36,7 @@ type Prompter interface {
 	Input(title string, required bool) (string, error)
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
+	MultiSelect(title string, options []string) ([]string, error)
 	SeedChangeChoice(changedField string) (string, error)
 	RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset, error)
 	SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string) (SitePromptInput, error)
@@ -56,8 +57,9 @@ type SitePromptInput struct {
 // HuhPrompter implements Prompter using Charmbracelet's huh library with stdin
 // pipe support for non-TTY password input.
 type HuhPrompter struct {
-	Stdin  io.Reader
-	reader *bufio.Reader
+	Stdin   io.Reader
+	reader  *bufio.Reader
+	canBack bool
 }
 
 func NewHuhPrompter(stdin io.Reader) *HuhPrompter {
@@ -65,6 +67,12 @@ func NewHuhPrompter(stdin io.Reader) *HuhPrompter {
 		stdin = os.Stdin
 	}
 	return &HuhPrompter{Stdin: stdin}
+}
+
+// SetCanBack controls whether the current top-level prompt accepts Shift+Tab
+// to navigate back to a previous step or parent menu.
+func (p *HuhPrompter) SetCanBack(allow bool) {
+	p.canBack = allow
 }
 
 func (p *HuhPrompter) IsInteractive() bool {
@@ -116,7 +124,7 @@ func (p *HuhPrompter) Secret(title, description string) (string, error) {
 	if description != "" {
 		field = field.Description(description)
 	}
-	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err
 	}
 	return pw, nil
@@ -155,7 +163,7 @@ func (p *HuhPrompter) Address(title string) (string, error) {
 			_, err := normalize.Address(s)
 			return err
 		})
-	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(addr), nil
@@ -175,7 +183,7 @@ func (p *HuhPrompter) Input(title string, required bool) (string, error) {
 			return nil
 		})
 	}
-	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(val), nil
@@ -190,7 +198,7 @@ func (p *HuhPrompter) Confirm(title, description string) (bool, error) {
 	if description != "" {
 		field = field.Description(description)
 	}
-	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return false, err
 	}
 	return ok, nil
@@ -209,10 +217,29 @@ func (p *HuhPrompter) Select(title string, options []string) (string, error) {
 		Title(title).
 		Options(opts...).
 		Value(&choice)
-	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, p.canBack); err != nil {
 		return "", err
 	}
 	return choice, nil
+}
+
+func (p *HuhPrompter) MultiSelect(title string, options []string) ([]string, error) {
+	if !p.IsInteractive() {
+		return nil, fmt.Errorf("interactive selection requires a terminal: %s", title)
+	}
+	opts := make([]huh.Option[string], len(options))
+	for i, o := range options {
+		opts[i] = huh.NewOption(o, o)
+	}
+	var chosen []string
+	sel := huh.NewMultiSelect[string]().
+		Title(title).
+		Options(opts...).
+		Value(&chosen)
+	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, p.canBack); err != nil {
+		return nil, err
+	}
+	return chosen, nil
 }
 
 // SeedChangeChoice prompts the user when editing Username or Email changes the
@@ -231,7 +258,7 @@ func (p *HuhPrompter) SeedChangeChoice(changedField string) (string, error) {
 			huh.NewOption("Cancel the update", "cancel"),
 		).
 		Value(&choice)
-	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, true); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, p.canBack); err != nil {
 		return "", err
 	}
 	return choice, nil
@@ -242,10 +269,10 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 		return ruleset.Ruleset{}, fmt.Errorf("missing ruleset constraints")
 	}
 
-	lengthStr := "12"
+	lengthStr := ""
 	preset := "alnum-symbols"
 	customCS := ""
-	scmStr := "0"
+	scmStr := ""
 	banStr := ""
 	atLeastStr := ""
 	atMostStr := ""
@@ -254,113 +281,150 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 		if initial.Length > 0 {
 			lengthStr = strconv.Itoa(initial.Length)
 		}
-		scmStr = strconv.Itoa(initial.SameCharMax)
+		if initial.SameCharMax > 0 {
+			scmStr = strconv.Itoa(initial.SameCharMax)
+		}
 		customCS = initial.Charset
 	}
 
-	lenField := huh.NewInput().
-		Title("What exact password length should this ruleset generate?").
-		Value(&lengthStr).
-		Validate(func(s string) error {
-			n, err := strconv.Atoi(strings.TrimSpace(s))
-			if err != nil || n < 1 {
-				return errors.New("enter a whole number >= 1")
-			}
-			return nil
-		})
-	presetField := huh.NewSelect[string]().
-		Title("Which character set should be allowed?").
-		Options(
-			huh.NewOption("Alphanumeric + Symbols (94 ASCII)", "alnum-symbols"),
-			huh.NewOption("Alphanumeric (A-Z, a-z, 0-9)", "alnum"),
-			huh.NewOption("Alphabetic (A-Z, a-z)", "alpha"),
-			huh.NewOption("Uppercase only (A-Z)", "upper"),
-			huh.NewOption("Lowercase only (a-z)", "lower"),
-			huh.NewOption("Numeric only (0-9)", "numeric"),
-			huh.NewOption("Custom character set", "custom"),
-		).
-		Value(&preset)
-	scmField := huh.NewInput().
-		Title("How many times may any single character repeat?").
-		Description("Enter 0 for unlimited.").
-		Value(&scmStr).
-		Validate(func(s string) error {
-			n, err := strconv.Atoi(strings.TrimSpace(s))
-			if err != nil || n < 0 {
-				return errors.New("enter a whole number >= 0")
-			}
-			return nil
-		})
+	step := 0
+	for {
+		switch step {
+		case 0:
+			lenField := huh.NewInput().
+				Title("What exact password length should this ruleset generate?").
+				Value(&lengthStr).
+				Validate(func(s string) error {
+					n, err := strconv.Atoi(strings.TrimSpace(s))
+					if err != nil || n < 1 {
+						return errors.New("enter a whole number >= 1")
+					}
+					return nil
+				})
+			presetField := huh.NewSelect[string]().
+				Title("Which character set should be allowed?").
+				Options(
+					huh.NewOption("Alphanumeric + Symbols (94 ASCII)", "alnum-symbols"),
+					huh.NewOption("Alphanumeric (A-Z, a-z, 0-9)", "alnum"),
+					huh.NewOption("Alphabetic (A-Z, a-z)", "alpha"),
+					huh.NewOption("Uppercase only (A-Z)", "upper"),
+					huh.NewOption("Lowercase only (a-z)", "lower"),
+					huh.NewOption("Numeric only (0-9)", "numeric"),
+					huh.NewOption("Custom character set", "custom"),
+				).
+				Value(&preset)
+			scmField := huh.NewInput().
+				Title("How many times may any single character repeat?").
+				Description("Optional (0 for unlimited).").
+				Value(&scmStr).
+				Validate(func(s string) error {
+					t := strings.TrimSpace(s)
+					if t == "" {
+						return nil
+					}
+					n, err := strconv.Atoi(t)
+					if err != nil || n < 0 {
+						return errors.New("enter a whole number >= 0")
+					}
+					return nil
+				})
 
-	if err := runNavForm(huh.NewForm(huh.NewGroup(lenField, presetField, scmField)), lenField, true); err != nil {
-		return ruleset.Ruleset{}, err
-	}
+			if err := runNavForm(huh.NewForm(huh.NewGroup(lenField, presetField, scmField)), lenField, p.canBack); err != nil {
+				return ruleset.Ruleset{}, err
+			}
+			if preset == "custom" {
+				step = 1
+			} else {
+				step = 2
+			}
 
-	cs := ruleset.ResolveCharset(preset)
-	if preset == "custom" {
-		customField := huh.NewInput().
-			Title("Which characters should be allowed in this custom charset?").
-			Value(&customCS).
-			Validate(func(s string) error {
-				if len(ruleset.DedupeString(s)) == 0 {
-					return errors.New("enter at least one character")
+		case 1:
+			customField := huh.NewInput().
+				Title("Which characters should be allowed in this custom charset?").
+				Value(&customCS).
+				Validate(func(s string) error {
+					if len(ruleset.DedupeString(s)) == 0 {
+						return errors.New("enter at least one character")
+					}
+					return nil
+				})
+			err := runNavForm(huh.NewForm(huh.NewGroup(customField)), customField, true)
+			if errors.Is(err, ErrBack) {
+				step = 0
+				continue
+			}
+			if err != nil {
+				return ruleset.Ruleset{}, err
+			}
+			step = 2
+
+		case 2:
+			alcField := huh.NewInput().
+				Title("Require minimum character counts?").
+				Description("Optional, comma-separated (e.g. 1:upper, 1:numeric).").
+				Value(&atLeastStr)
+			amcField := huh.NewInput().
+				Title("Cap maximum character counts?").
+				Description("Optional, comma-separated (e.g. 2:symbols).").
+				Value(&atMostStr)
+			banField := huh.NewInput().
+				Title("Ban any specific characters?").
+				Value(&banStr)
+
+			err := runNavForm(huh.NewForm(huh.NewGroup(alcField, amcField, banField)), alcField, true)
+			if errors.Is(err, ErrBack) {
+				if preset == "custom" {
+					step = 1
+				} else {
+					step = 0
 				}
-				return nil
-			})
-		if err := runNavForm(huh.NewForm(huh.NewGroup(customField)), customField, true); err != nil {
-			return ruleset.Ruleset{}, err
+				continue
+			}
+			if err != nil {
+				return ruleset.Ruleset{}, err
+			}
+
+			cs := ruleset.ResolveCharset(preset)
+			if preset == "custom" {
+				cs = ruleset.DedupeString(customCS)
+			}
+			length, _ := strconv.Atoi(strings.TrimSpace(lengthStr))
+			scm := 0
+			if strings.TrimSpace(scmStr) != "" {
+				scm, _ = strconv.Atoi(strings.TrimSpace(scmStr))
+			}
+			r := ruleset.Ruleset{
+				Length:               length,
+				PasswordTTLIncrement: 3,
+				PasswordTTLUnit:      1,
+				Charset:              cs,
+				SameCharMax:          scm,
+			}
+
+			for _, tok := range splitCommaNonEmpty(atLeastStr) {
+				c, err := ruleset.ParseConstraint("ALC", tok)
+				if err != nil {
+					return ruleset.Ruleset{}, err
+				}
+				r.AtLeastConstraints = append(r.AtLeastConstraints, c)
+			}
+			for _, tok := range splitCommaNonEmpty(atMostStr) {
+				c, err := ruleset.ParseConstraint("AMC", tok)
+				if err != nil {
+					return ruleset.Ruleset{}, err
+				}
+				r.AtMostConstraints = append(r.AtMostConstraints, c)
+			}
+			if banStr != "" {
+				r.AtMostConstraints = append(r.AtMostConstraints, ruleset.IterationConstraint{
+					Type:       "AMC",
+					Iterations: 0,
+					Charset:    ruleset.DedupeString(banStr),
+				})
+			}
+			return r, nil
 		}
-		cs = ruleset.DedupeString(customCS)
 	}
-
-	alcField := huh.NewInput().
-		Title("Require minimum character counts?").
-		Description("Optional, comma-separated (e.g. 1:upper, 1:numeric).").
-		Value(&atLeastStr)
-	amcField := huh.NewInput().
-		Title("Cap maximum character counts?").
-		Description("Optional, comma-separated (e.g. 2:symbols).").
-		Value(&atMostStr)
-	banField := huh.NewInput().
-		Title("Ban any specific characters?").
-		Value(&banStr)
-
-	if err := runNavForm(huh.NewForm(huh.NewGroup(alcField, amcField, banField)), alcField, true); err != nil {
-		return ruleset.Ruleset{}, err
-	}
-
-	length, _ := strconv.Atoi(strings.TrimSpace(lengthStr))
-	scm, _ := strconv.Atoi(strings.TrimSpace(scmStr))
-	r := ruleset.Ruleset{
-		Length:               length,
-		PasswordTTLIncrement: 3,
-		PasswordTTLUnit:      1,
-		Charset:              cs,
-		SameCharMax:          scm,
-	}
-
-	for _, tok := range splitCommaNonEmpty(atLeastStr) {
-		c, err := ruleset.ParseConstraint("ALC", tok)
-		if err != nil {
-			return ruleset.Ruleset{}, err
-		}
-		r.AtLeastConstraints = append(r.AtLeastConstraints, c)
-	}
-	for _, tok := range splitCommaNonEmpty(atMostStr) {
-		c, err := ruleset.ParseConstraint("AMC", tok)
-		if err != nil {
-			return ruleset.Ruleset{}, err
-		}
-		r.AtMostConstraints = append(r.AtMostConstraints, c)
-	}
-	if banStr != "" {
-		r.AtMostConstraints = append(r.AtMostConstraints, ruleset.IterationConstraint{
-			Type:       "AMC",
-			Iterations: 0,
-			Charset:    ruleset.DedupeString(banStr),
-		})
-	}
-	return r, nil
 }
 
 // SiteEditor presents the Option A huh-themed field-picker menu with inline
@@ -374,7 +438,7 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 	focusKey := ""
 
 	for {
-		selected, cleared, err := runSiteMenu(siteLabel, state, rulesetNames, focusKey)
+		selected, cleared, err := runSiteMenu(siteLabel, state, rulesetNames, focusKey, p.canBack)
 		if err != nil {
 			return SitePromptInput{}, err
 		}

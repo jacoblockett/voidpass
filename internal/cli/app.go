@@ -26,6 +26,18 @@ type App struct {
 	Argon2Params    crypto.Argon2Params
 	InitialChaff    int
 	Now             func() time.Time
+	backDepth       int
+}
+
+func (a *App) setBackEnabled(enabled bool) {
+	if c, ok := a.Prompter.(interface{ SetCanBack(bool) }); ok {
+		c.SetCanBack(enabled)
+	}
+}
+
+func (a *App) pushBackDepth() func() {
+	a.backDepth++
+	return func() { a.backDepth-- }
 }
 
 // NewDefaultApp creates a production VoidPass CLI instance using ~/.voidpass/store.
@@ -118,6 +130,7 @@ func (a *App) runInternal(args []string) error {
 
 func (a *App) runInteractiveHome() error {
 	for {
+		a.setBackEnabled(false)
 		action, err := a.Prompter.RootAction()
 		if err != nil {
 			if errors.Is(err, ui.ErrExit) {
@@ -126,6 +139,7 @@ func (a *App) runInteractiveHome() error {
 			return err
 		}
 
+		pop := a.pushBackDepth()
 		switch action {
 		case "derive":
 			err = a.runInteractiveDerive(false)
@@ -138,6 +152,7 @@ func (a *App) runInteractiveHome() error {
 		case "store":
 			err = a.runInteractiveStoreMenu()
 		}
+		pop()
 
 		if errors.Is(err, ui.ErrBack) {
 			continue
@@ -155,6 +170,7 @@ func (a *App) runInteractiveDerive(totpOnly bool) error {
 		question = "Which site would you like to generate a TOTP code for?"
 	}
 	for {
+		a.setBackEnabled(a.backDepth > 0)
 		rawAddr, err := a.Prompter.Address(question)
 		if err != nil {
 			return err
@@ -163,7 +179,9 @@ func (a *App) runInteractiveDerive(totpOnly bool) error {
 		if totpOnly {
 			args = append(args, "--totp")
 		}
+		pop := a.pushBackDepth()
 		err = a.cmdDerive(args)
+		pop()
 		if errors.Is(err, ui.ErrBack) {
 			continue
 		}
@@ -173,6 +191,7 @@ func (a *App) runInteractiveDerive(totpOnly bool) error {
 
 func (a *App) runInteractiveSiteMenu() error {
 	for {
+		a.setBackEnabled(a.backDepth > 0)
 		choice, err := a.Prompter.Select("What would you like to do with sites?", []string{
 			"Create site",
 			"Inspect site",
@@ -182,6 +201,7 @@ func (a *App) runInteractiveSiteMenu() error {
 		if err != nil {
 			return err
 		}
+		pop := a.pushBackDepth()
 		switch choice {
 		case "Create site":
 			err = a.cmdCreateSite(nil)
@@ -192,6 +212,7 @@ func (a *App) runInteractiveSiteMenu() error {
 		case "Delete site":
 			err = a.cmdDeleteSite(nil)
 		}
+		pop()
 		if errors.Is(err, ui.ErrBack) {
 			continue
 		}
@@ -201,6 +222,7 @@ func (a *App) runInteractiveSiteMenu() error {
 
 func (a *App) runInteractiveRulesetMenu() error {
 	for {
+		a.setBackEnabled(a.backDepth > 0)
 		choice, err := a.Prompter.Select("What would you like to do with rulesets?", []string{
 			"List rulesets",
 			"View ruleset",
@@ -211,6 +233,7 @@ func (a *App) runInteractiveRulesetMenu() error {
 		if err != nil {
 			return err
 		}
+		pop := a.pushBackDepth()
 		switch choice {
 		case "List rulesets":
 			err = a.cmdListRulesets(nil)
@@ -223,6 +246,7 @@ func (a *App) runInteractiveRulesetMenu() error {
 		case "Delete ruleset":
 			err = a.cmdDeleteRuleset(nil)
 		}
+		pop()
 		if errors.Is(err, ui.ErrBack) {
 			continue
 		}
@@ -232,6 +256,7 @@ func (a *App) runInteractiveRulesetMenu() error {
 
 func (a *App) runInteractiveStoreMenu() error {
 	for {
+		a.setBackEnabled(a.backDepth > 0)
 		choice, err := a.Prompter.Select("What would you like to do with your store?", []string{
 			"Export full store",
 			"Export selected sites",
@@ -241,51 +266,30 @@ func (a *App) runInteractiveStoreMenu() error {
 		if err != nil {
 			return err
 		}
+		pop := a.pushBackDepth()
 		switch choice {
 		case "Export full store":
+			a.setBackEnabled(true)
 			out, pErr := a.Prompter.Input("Where would you like to save the export file?", true)
-			if errors.Is(pErr, ui.ErrBack) {
-				continue
-			}
 			if pErr != nil {
-				return pErr
+				err = pErr
+			} else {
+				err = a.cmdExport([]string{"-o", out})
 			}
-			err = a.cmdExport([]string{"-o", out})
 		case "Export selected sites":
-			addrsRaw, pErr := a.Prompter.Input("Which sites would you like to export? (comma-separated)", true)
-			if errors.Is(pErr, ui.ErrBack) {
-				continue
-			}
-			if pErr != nil {
-				return pErr
-			}
-			out, pErr := a.Prompter.Input("Where would you like to save the export file?", true)
-			if errors.Is(pErr, ui.ErrBack) {
-				continue
-			}
-			if pErr != nil {
-				return pErr
-			}
-			var args []string
-			for _, part := range strings.Split(addrsRaw, ",") {
-				if p := strings.TrimSpace(part); p != "" {
-					args = append(args, p)
-				}
-			}
-			args = append(args, "-o", out)
-			err = a.cmdExport(args)
+			err = a.runInteractiveSelectiveExport()
 		case "Export rulesets only":
+			a.setBackEnabled(true)
 			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", true)
-			if errors.Is(pErr, ui.ErrBack) {
-				continue
-			}
 			if pErr != nil {
-				return pErr
+				err = pErr
+			} else {
+				err = a.cmdExport([]string{"--rulesets-only", "-o", out})
 			}
-			err = a.cmdExport([]string{"--rulesets-only", "-o", out})
 		case "Import store":
 			err = a.cmdImport(nil)
 		}
+		pop()
 		if errors.Is(err, ui.ErrBack) {
 			continue
 		}
@@ -293,50 +297,110 @@ func (a *App) runInteractiveStoreMenu() error {
 	}
 }
 
-func (a *App) dispatchVerbNoun(verb string, args []string) error {
-	noun := ""
-	rest := args
-	if len(args) == 0 {
-		var err error
-		noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"site", "ruleset"})
-		if err != nil {
+func (a *App) runInteractiveSelectiveExport() error {
+	step := 0
+	var addrsRaw, out string
+	for {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			val, err := a.Prompter.Input("Which sites would you like to export? (comma-separated)", true)
+			if err != nil {
+				return err
+			}
+			addrsRaw = val
+			step = 1
+		case 1:
+			a.setBackEnabled(true)
+			val, err := a.Prompter.Input("Where would you like to save the export file?", true)
+			if errors.Is(err, ui.ErrBack) {
+				step = 0
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out = val
+			step = 2
+		case 2:
+			var args []string
+			for _, part := range strings.Split(addrsRaw, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					args = append(args, p)
+				}
+			}
+			args = append(args, "-o", out)
+			pop := a.pushBackDepth()
+			err := a.cmdExport(args)
+			pop()
+			if errors.Is(err, ui.ErrBack) {
+				step = 1
+				continue
+			}
 			return err
 		}
-	} else {
-		noun = strings.ToLower(args[0])
-		rest = args[1:]
 	}
+}
 
-	switch noun {
-	case "ruleset", "rulesets":
-		switch verb {
-		case "create":
-			return a.cmdCreateRuleset(rest)
-		case "get":
-			return a.cmdGetRuleset(rest)
-		case "update":
-			return a.cmdUpdateRuleset(rest)
-		case "delete":
-			return a.cmdDeleteRuleset(rest)
+func (a *App) dispatchVerbNoun(verb string, args []string) error {
+	promptedNoun := len(args) == 0
+	for {
+		noun := ""
+		rest := args
+		if promptedNoun {
+			a.setBackEnabled(a.backDepth > 0)
+			var err error
+			noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"site", "ruleset"})
+			if err != nil {
+				return err
+			}
+		} else {
+			noun = strings.ToLower(args[0])
+			rest = args[1:]
 		}
-	case "site", "sites":
-		switch verb {
-		case "create":
-			return a.cmdCreateSite(rest)
-		case "get":
-			return a.cmdGetSite(rest)
-		case "update":
-			return a.cmdUpdateSite(rest)
-		case "delete":
-			return a.cmdDeleteSite(rest)
+
+		var pop func()
+		if promptedNoun {
+			pop = a.pushBackDepth()
 		}
-	case "-h", "--help":
-		a.printHelp()
-		return nil
-	default:
-		return fmt.Errorf("unknown resource %q for %q (expected 'site' or 'ruleset')", noun, verb)
+		var err error
+		switch noun {
+		case "ruleset", "rulesets":
+			switch verb {
+			case "create":
+				err = a.cmdCreateRuleset(rest)
+			case "get":
+				err = a.cmdGetRuleset(rest)
+			case "update":
+				err = a.cmdUpdateRuleset(rest)
+			case "delete":
+				err = a.cmdDeleteRuleset(rest)
+			}
+		case "site", "sites":
+			switch verb {
+			case "create":
+				err = a.cmdCreateSite(rest)
+			case "get":
+				err = a.cmdGetSite(rest)
+			case "update":
+				err = a.cmdUpdateSite(rest)
+			case "delete":
+				err = a.cmdDeleteSite(rest)
+			}
+		case "-h", "--help":
+			a.printHelp()
+			err = nil
+		default:
+			err = fmt.Errorf("unknown resource %q for %q (expected 'site' or 'ruleset')", noun, verb)
+		}
+		if pop != nil {
+			pop()
+		}
+		if promptedNoun && errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
 	}
-	return nil
 }
 
 func (a *App) dispatchList(args []string) error {
