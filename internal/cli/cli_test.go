@@ -481,7 +481,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	// Verify vp export with extensionless path treats it as a directory and writes vpstore inside.
 	nestedDir := filepath.Join(dir, "newdir", "sub")
 	aExpNested, outExpNested, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := aExpNested.Run([]string{"export", "-o", nestedDir}); err != nil {
+	if err := aExpNested.Run([]string{"export", nestedDir}); err != nil {
 		t.Fatalf("nested export failed: %v", err)
 	}
 	if outExpNested.Len() != 0 {
@@ -503,7 +503,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	}
 
 	a5, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a5.Run([]string{"export", "-o", expFile}); err != nil {
+	if err := a5.Run([]string{"export", expFile}); err != nil {
 		t.Fatalf("export failed: %v", err)
 	}
 	b1, outB1, _, _, _ := newTestApp(t, storeB, "master", now)

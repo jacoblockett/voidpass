@@ -172,7 +172,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; default filename is 'vpstore' placed directly in CWD (./vpstore) when -o is omitted. Any -o path without a file extension is treated as a directory (creating missing directories automatically and writing vpstore inside); paths with a real file extension name the target file directly. ensureParentDir reports a clear error if an existing file blocks directory creation. ExportSelective includes full continuation chunk chains. vp import runs blind without master password (preserving multi-master-password stores and merging continuation chunks transparently) and simply prints 'Done.' on success.",
+      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. CLI syntax is simply 'vp export [directory]' with zero flags: exports the full store as 'vpstore' in CWD by default, or into [directory]/vpstore (creating missing directories automatically; paths with a real file extension name the target file directly). Interactive Manage store menu offers Export store, Import store, and Open in explorer. vp import runs blind without master password and prints 'Done.' on success.",
       "keywords": [
         "atomic-write",
         "backup",
@@ -190,7 +190,7 @@
         "internal/cli/commands_transfer.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T18:42:11Z"
+      "updated_at": "2026-11-27T20:34:21Z"
     },
     "project-overview": {
       "id": "project-overview",

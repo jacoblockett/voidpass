@@ -280,9 +280,7 @@ func (a *App) runInteractiveStoreMenu() error {
 	for {
 		a.setBackEnabled(a.backDepth > 0)
 		choice, err := a.Prompter.Select("What would you like to do with your store?", []string{
-			"Export full store",
-			"Export selected sites",
-			"Export rulesets only",
+			"Export store",
 			"Import store",
 			"Open in explorer",
 		})
@@ -291,27 +289,15 @@ func (a *App) runInteractiveStoreMenu() error {
 		}
 		pop := a.pushBackDepth()
 		switch choice {
-		case "Export full store":
+		case "Export store":
 			a.setBackEnabled(true)
-			out, pErr := a.Prompter.Input("Where would you like to save the export file?", false)
+			out, pErr := a.Prompter.Input("Where would you like to save the export?", false)
 			if pErr != nil {
 				err = pErr
 			} else if out != "" {
-				err = a.cmdExport([]string{"-o", out})
+				err = a.cmdExport([]string{out})
 			} else {
 				err = a.cmdExport(nil)
-			}
-		case "Export selected sites":
-			err = a.runInteractiveSelectiveExport()
-		case "Export rulesets only":
-			a.setBackEnabled(true)
-			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", false)
-			if pErr != nil {
-				err = pErr
-			} else if out != "" {
-				err = a.cmdExport([]string{"--rulesets-only", "-o", out})
-			} else {
-				err = a.cmdExport([]string{"--rulesets-only"})
 			}
 		case "Import store":
 			err = a.cmdImport(nil)
@@ -323,53 +309,6 @@ func (a *App) runInteractiveStoreMenu() error {
 			continue
 		}
 		return err
-	}
-}
-
-func (a *App) runInteractiveSelectiveExport() error {
-	step := 0
-	var addrsRaw, out string
-	for {
-		switch step {
-		case 0:
-			a.setBackEnabled(a.backDepth > 0)
-			val, err := a.Prompter.Input("Which sites would you like to export? (comma-separated)", true)
-			if err != nil {
-				return err
-			}
-			addrsRaw = val
-			step = 1
-		case 1:
-			a.setBackEnabled(true)
-			val, err := a.Prompter.Input("Where would you like to save the export file?", false)
-			if errors.Is(err, ui.ErrBack) {
-				step = 0
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			out = val
-			step = 2
-		case 2:
-			var args []string
-			for _, part := range strings.Split(addrsRaw, ",") {
-				if p := strings.TrimSpace(part); p != "" {
-					args = append(args, p)
-				}
-			}
-			if out != "" {
-				args = append(args, "-o", out)
-			}
-			pop := a.pushBackDepth()
-			err := a.cmdExport(args)
-			pop()
-			if errors.Is(err, ui.ErrBack) {
-				step = 1
-				continue
-			}
-			return err
-		}
 	}
 }
 
@@ -521,7 +460,7 @@ Site Commands:
   vp delete site <address> [identifier]
 
 Portability & Store:
-  vp export [address...] [-o file] [--rulesets-only]
+  vp export [directory]
   vp import <file> [--overwrite]
   vp store`)
 }

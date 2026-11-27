@@ -7,24 +7,22 @@ VoidPass stores are portable across Linux, macOS, and Windows with no machine-sp
 ## Export
 
 ```bash
-# Full store backup
-vp export -o backup
+# Export to ./vpstore in current directory
+vp export
 
-# Selected sites only (padded with fresh chaff)
-vp export example.com corp.example.com -o work
+# Export to ./backups/vpstore (creates missing directories automatically)
+vp export ./backups
 
-# Named rulesets only (no site rows)
-vp export --rulesets-only -o rulesets
+# Export with a custom filename (include a file extension)
+vp export ./backups/work.vp
 ```
-
-Omit `-o` to save directly to `./vpstore` in your current working directory. Any `-o` path without a file extension is treated as a directory (creating missing directories and writing `vpstore` inside); include a file extension to set a custom filename.
 
 Run `vp store` to open your local store in the system file explorer.
 
 ## Import & Merge
 
 ```bash
-vp import backup
+vp import vpstore
 ```
 
 - On a new machine with no existing store, `vp import` initializes your store from the backup so future syncs merge cleanly.
@@ -33,8 +31,8 @@ vp import backup
 
 ## Multi-Device Sync
 
-1. Export on Machine A: `vp export -o sync`
-2. Copy `sync` to Machine B (USB, cloud drive, Syncthing, `scp`).
-3. Merge on Machine B: `vp import sync`
+1. Export on Machine A: `vp export`
+2. Copy `vpstore` to Machine B (USB, cloud drive, Syncthing, `scp`).
+3. Merge on Machine B: `vp import vpstore`
 
 Stateless accounts (unrotated, default ruleset, no attached site data) need no syncing at all.

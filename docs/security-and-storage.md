@@ -21,4 +21,4 @@ When you opt in to local state, VoidPass writes a self-contained binary file to 
 
 - Use a long, unique master password that you do not reuse anywhere else.
 - Master passwords are always entered via masked prompts (never CLI arguments) so they stay out of shell history and process lists.
-- Back up your store with `vp export -o backup` if you rely on rotated passwords, custom rulesets, saved passwords, notes, or 2FA data.
+- Back up your store with `vp export` if you rely on rotated passwords, custom rulesets, saved passwords, notes, or 2FA data.

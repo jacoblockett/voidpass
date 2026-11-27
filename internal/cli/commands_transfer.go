@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jacoblockett/voidpass/internal/crypto"
-	"github.com/jacoblockett/voidpass/internal/normalize"
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 	"github.com/jacoblockett/voidpass/internal/store"
 	"github.com/spf13/pflag"
@@ -14,24 +12,25 @@ import (
 
 func (a *App) cmdExport(args []string) error {
 	fs := pflag.NewFlagSet("export", pflag.ContinueOnError)
-
-	var (
-		outFile      string
-		rulesetsOnly bool
-	)
-	fs.StringVarP(&outFile, "out", "o", "", "output directory or file path (defaults to ./vpstore)")
-	fs.BoolVar(&rulesetsOnly, "rulesets-only", false, "export only named ruleset definitions")
 	a.configureFlagSet(
 		fs,
-		"vp export [address...] [-o <path>] [--rulesets-only]",
-		"Export your local store, selected site profiles, or rulesets to a portable binary file.",
+		"vp export [directory]",
+		"Export your local store to a portable binary file (vpstore).",
 		[]argDoc{
-			{Name: "address...", Desc: "Optional site addresses to selectively export (defaults to full store)."},
+			{Name: "directory", Desc: "Optional output directory or file path (defaults to current directory)."},
 		},
 	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 1 {
+		return fmt.Errorf("expected at most one output directory")
+	}
+
+	outPath := ""
+	if fs.NArg() == 1 {
+		outPath = fs.Arg(0)
 	}
 
 	st, storePath, exists, err := a.loadStoreIfExists()
@@ -42,57 +41,14 @@ func (a *App) cmdExport(args []string) error {
 		return noticef("no local store found to export")
 	}
 
-	targetPath, err := resolveOutputPath(outFile, "vpstore", storePath)
+	targetPath, err := resolveOutputPath(outPath, "vpstore", storePath)
 	if err != nil {
 		return err
 	}
 
-	var data []byte
-	addresses := fs.Args()
-	switch {
-	case rulesetsOnly:
-		data, err = st.ExportRulesetsOnly()
-		if err != nil {
-			return err
-		}
-	case len(addresses) > 0:
-		a.setBackEnabled(a.backDepth > 0)
-		masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
-		if err != nil {
-			return err
-		}
-		keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
-		if err != nil {
-			return err
-		}
-		var lids [][crypto.LookupIDSize]byte
-		for _, raw := range addresses {
-			norm, err := normalize.Address(raw)
-			if err != nil {
-				return err
-			}
-			// Include all profiles stored under this site via encrypted SiteTag.
-			matches := st.FindSitesByAddress(keys, norm)
-			for _, m := range matches {
-				lids = append(lids, m.Row.LookupID)
-			}
-		}
-		if len(lids) == 0 {
-			return noticef("none of the requested sites were found in the local store")
-		}
-		var found int
-		data, found, err = st.ExportSelective(keys, lids, 64)
-		if err != nil {
-			return err
-		}
-		if found == 0 {
-			return noticef("none of the requested sites were found in the local store")
-		}
-	default:
-		data, err = st.ExportFull(nil)
-		if err != nil {
-			return err
-		}
+	data, err := st.ExportFull(nil)
+	if err != nil {
+		return err
 	}
 
 	if err := writeFileAtomic(targetPath, data); err != nil {

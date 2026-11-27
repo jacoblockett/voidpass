@@ -4,6 +4,6 @@
 - [Command Reference](commands.md): Full list of commands, flags, and duration formats.
 - [Rulesets](rulesets.md): Custom character sets, constraints, presets, and examples.
 - [Security & Storage](security-and-storage.md): How VoidPass protects your local store and what stays off disk.
-- [Export & Sync](export-and-sync.md): Backups, selective exports, and merging across devices.
+- [Export & Sync](export-and-sync.md): Backups and merging across devices.
 
 [Back to README](../README.md)

@@ -12,7 +12,7 @@ It derives passwords on the fly from your master password, site address, and opt
 - **Custom rulesets:** Reusable rules for exact length, character sets, repetition caps, and minimum/maximum character counts.
 - **Optional encrypted site data:** Store usernames, emails, notes, 2FA recovery codes, and TOTP seeds.
 - **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Shift+Tab` goes back, `Esc` exits).
-- **Portable export and merge:** Export full stores, selected sites, or rulesets alone, and merge across devices.
+- **Portable export and merge:** Export your store and merge cleanly across devices.
 
 ## Install
 
@@ -78,8 +78,8 @@ vp example.com admin --info   # all stored metadata
 Export and import your local store:
 
 ```bash
-vp export -o backup
-vp import backup
+vp export
+vp import vpstore
 ```
 
 ## Documentation
