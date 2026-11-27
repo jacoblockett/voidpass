@@ -1,6 +1,8 @@
 package crypto
 
 import (
+	"bytes"
+	"compress/flate"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
@@ -10,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -23,6 +26,16 @@ const (
 	EnvelopePlaintextSize  = 1024
 	EnvelopeCiphertextSize = EnvelopePlaintextSize + chacha20poly1305.Overhead // 1040 bytes
 	MaxEnvelopePayloadSize = EnvelopePlaintextSize - 2                         // 1022 bytes
+
+	frameMagicV1       byte = 0x01
+	flagCompressed     byte = 1 << 0
+	flagHasNext        byte = 1 << 1
+	flagContinuation   byte = 1 << 2
+	frameHeaderSize         = 2
+	frameNextHeaderLen      = frameHeaderSize + LookupIDSize // 34 bytes
+	MaxSingleChunkData      = MaxEnvelopePayloadSize - frameHeaderSize    // 1020 bytes
+	MaxLinkedChunkData      = MaxEnvelopePayloadSize - frameNextHeaderLen // 988 bytes
+	maxInflateBytes         = 16 << 20                                    // 16 MiB safety cap
 )
 
 // StatelessSalt is VoidPass's fixed public domain-separation salt for
@@ -149,17 +162,80 @@ type EnvelopePayload struct {
 	SavedPassword string   `json:"p,omitempty"`
 }
 
-// SealEnvelope serializes payload, pads it with random bytes to exactly 1,024
-// bytes, and authenticates/encrypts it with XChaCha20-Poly1305 using lookupID as AAD.
-func SealEnvelope(payload EnvelopePayload, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) ([EnvelopeCiphertextSize]byte, error) {
-	var out [EnvelopeCiphertextSize]byte
+// EnvelopeFrame represents one fixed-size 1,040-byte encrypted row envelope.
+// Small payloads fit in one frame; larger payloads compress and chain across
+// continuation rows linked by encrypted NextID pointers.
+type EnvelopeFrame struct {
+	LegacyJSON     bool
+	Compressed     bool
+	HasNext        bool
+	IsContinuation bool
+	NextID         [LookupIDSize]byte
+	Data           []byte
+}
 
+// EncodePayloadChunks serializes payload to JSON, applies flate compression
+// whenever it shrinks the stream, and splits the result into chunk slices sized
+// for fixed 1,024-byte row envelopes.
+func EncodePayloadChunks(payload EnvelopePayload) ([][]byte, bool, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return out, fmt.Errorf("marshal envelope payload: %w", err)
+		return nil, false, fmt.Errorf("marshal envelope payload: %w", err)
 	}
+
+	stream := raw
+	compressed := false
+	var buf bytes.Buffer
+	if w, err := flate.NewWriter(&buf, flate.DefaultCompression); err == nil {
+		if _, err := w.Write(raw); err == nil && w.Close() == nil && buf.Len() < len(raw) {
+			stream = buf.Bytes()
+			compressed = true
+		}
+	}
+
+	if len(stream) <= MaxSingleChunkData {
+		return [][]byte{stream}, compressed, nil
+	}
+
+	var chunks [][]byte
+	for rem := stream; len(rem) > 0; {
+		if len(rem) <= MaxSingleChunkData {
+			chunks = append(chunks, rem)
+			break
+		}
+		chunks = append(chunks, rem[:MaxLinkedChunkData])
+		rem = rem[MaxLinkedChunkData:]
+	}
+	return chunks, compressed, nil
+}
+
+// DecodePayloadStream inflates (if compressed) and unmarshals a reassembled
+// envelope payload byte stream.
+func DecodePayloadStream(stream []byte, compressed bool) (EnvelopePayload, error) {
+	raw := stream
+	if compressed {
+		r := flate.NewReader(bytes.NewReader(stream))
+		defer r.Close()
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(r, maxInflateBytes+1))
+		if err != nil {
+			return EnvelopePayload{}, fmt.Errorf("decompress envelope payload: %w", err)
+		}
+		if len(raw) > maxInflateBytes {
+			return EnvelopePayload{}, fmt.Errorf("envelope payload exceeds safety limit")
+		}
+	}
+	var p EnvelopePayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return EnvelopePayload{}, fmt.Errorf("unmarshal envelope payload: %w", err)
+	}
+	return p, nil
+}
+
+func sealRawBytes(raw []byte, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) ([EnvelopeCiphertextSize]byte, error) {
+	var out [EnvelopeCiphertextSize]byte
 	if len(raw) > MaxEnvelopePayloadSize {
-		return out, fmt.Errorf("site data exceeds fixed envelope limit (%d bytes > %d max)", len(raw), MaxEnvelopePayloadSize)
+		return out, fmt.Errorf("envelope frame exceeds fixed limit (%d bytes > %d max)", len(raw), MaxEnvelopePayloadSize)
 	}
 
 	var block [EnvelopePlaintextSize]byte
@@ -181,33 +257,105 @@ func SealEnvelope(payload EnvelopePayload, rowKey [32]byte, nonce [NonceSize]byt
 	return out, nil
 }
 
+// SealEnvelopeFrame encodes frame into a padded 1,040-byte XChaCha20-Poly1305 envelope.
+func SealEnvelopeFrame(frame EnvelopeFrame, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) ([EnvelopeCiphertextSize]byte, error) {
+	var flags byte
+	if frame.Compressed {
+		flags |= flagCompressed
+	}
+	if frame.HasNext {
+		flags |= flagHasNext
+	}
+	if frame.IsContinuation {
+		flags |= flagContinuation
+	}
+
+	hdrLen := frameHeaderSize
+	if frame.HasNext {
+		hdrLen = frameNextHeaderLen
+	}
+	raw := make([]byte, hdrLen+len(frame.Data))
+	raw[0] = frameMagicV1
+	raw[1] = flags
+	if frame.HasNext {
+		copy(raw[2:frameNextHeaderLen], frame.NextID[:])
+	}
+	copy(raw[hdrLen:], frame.Data)
+	return sealRawBytes(raw, rowKey, nonce, lookupID)
+}
+
+// SealEnvelope serializes a single-row payload, pads it to 1,024 bytes, and
+// encrypts it with XChaCha20-Poly1305 using lookupID as AAD.
+func SealEnvelope(payload EnvelopePayload, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) ([EnvelopeCiphertextSize]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return [EnvelopeCiphertextSize]byte{}, fmt.Errorf("marshal envelope payload: %w", err)
+	}
+	return sealRawBytes(raw, rowKey, nonce, lookupID)
+}
+
 // ErrEnvelopeAuth indicates Poly1305 authentication failure (wrong key, chaff row, or tamper).
 var ErrEnvelopeAuth = errors.New("envelope authentication failed")
 
-// OpenEnvelope decrypts and verifies a fixed-size 1,040-byte envelope.
-func OpenEnvelope(ciphertext [EnvelopeCiphertextSize]byte, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) (EnvelopePayload, error) {
+// OpenEnvelopeFrame decrypts and verifies a fixed-size 1,040-byte envelope into
+// an EnvelopeFrame (supporting both legacy JSON rows and v1 compressed/chunked frames).
+func OpenEnvelopeFrame(ciphertext [EnvelopeCiphertextSize]byte, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) (EnvelopeFrame, error) {
 	aead, err := chacha20poly1305.NewX(rowKey[:])
 	if err != nil {
-		return EnvelopePayload{}, fmt.Errorf("init xchacha20poly1305: %w", err)
+		return EnvelopeFrame{}, fmt.Errorf("init xchacha20poly1305: %w", err)
 	}
 	plain, err := aead.Open(nil, nonce[:], ciphertext[:], lookupID[:])
 	if err != nil {
-		return EnvelopePayload{}, ErrEnvelopeAuth
+		return EnvelopeFrame{}, ErrEnvelopeAuth
 	}
 	if len(plain) != EnvelopePlaintextSize {
-		return EnvelopePayload{}, fmt.Errorf("corrupt envelope plaintext size %d", len(plain))
+		return EnvelopeFrame{}, fmt.Errorf("corrupt envelope plaintext size %d", len(plain))
 	}
 
 	payloadLen := int(binary.BigEndian.Uint16(plain[:2]))
-	if payloadLen > MaxEnvelopePayloadSize {
-		return EnvelopePayload{}, fmt.Errorf("corrupt envelope payload length %d", payloadLen)
+	if payloadLen == 0 || payloadLen > MaxEnvelopePayloadSize {
+		return EnvelopeFrame{}, fmt.Errorf("corrupt envelope payload length %d", payloadLen)
 	}
 
-	var p EnvelopePayload
-	if err := json.Unmarshal(plain[2:2+payloadLen], &p); err != nil {
-		return EnvelopePayload{}, fmt.Errorf("unmarshal envelope payload: %w", err)
+	raw := plain[2 : 2+payloadLen]
+	if raw[0] == '{' {
+		data := make([]byte, len(raw))
+		copy(data, raw)
+		return EnvelopeFrame{LegacyJSON: true, Data: data}, nil
 	}
-	return p, nil
+	if raw[0] != frameMagicV1 || len(raw) < frameHeaderSize {
+		return EnvelopeFrame{}, fmt.Errorf("corrupt envelope frame header")
+	}
+
+	flags := raw[1]
+	frame := EnvelopeFrame{
+		Compressed:     (flags & flagCompressed) != 0,
+		HasNext:        (flags & flagHasNext) != 0,
+		IsContinuation: (flags & flagContinuation) != 0,
+	}
+	hdrLen := frameHeaderSize
+	if frame.HasNext {
+		if len(raw) < frameNextHeaderLen {
+			return EnvelopeFrame{}, fmt.Errorf("corrupt linked envelope frame")
+		}
+		copy(frame.NextID[:], raw[2:frameNextHeaderLen])
+		hdrLen = frameNextHeaderLen
+	}
+	frame.Data = make([]byte, len(raw)-hdrLen)
+	copy(frame.Data, raw[hdrLen:])
+	return frame, nil
+}
+
+// OpenEnvelope decrypts and verifies a single-row 1,040-byte envelope.
+func OpenEnvelope(ciphertext [EnvelopeCiphertextSize]byte, rowKey [32]byte, nonce [NonceSize]byte, lookupID [LookupIDSize]byte) (EnvelopePayload, error) {
+	frame, err := OpenEnvelopeFrame(ciphertext, rowKey, nonce, lookupID)
+	if err != nil {
+		return EnvelopePayload{}, err
+	}
+	if frame.HasNext || frame.IsContinuation {
+		return EnvelopePayload{}, fmt.Errorf("multi-chunk envelope requires chain assembly")
+	}
+	return DecodePayloadStream(frame.Data, frame.Compressed)
 }
 
 // RandomBytes fills b with cryptographically secure random bytes.

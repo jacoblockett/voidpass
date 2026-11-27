@@ -81,7 +81,7 @@ func (a *App) cmdExport(args []string) error {
 			return noticef("none of the requested sites were found in the local store")
 		}
 		var found int
-		data, found, err = st.ExportSelective(lids, 64)
+		data, found, err = st.ExportSelective(keys, lids, 64)
 		if err != nil {
 			return err
 		}
@@ -161,16 +161,13 @@ func (a *App) cmdImport(args []string) error {
 		st.Rows = nil
 	}
 
-	res, err := st.Import(incoming, adoptHeader, overwrite, onConflict)
-	if err != nil {
+	if _, err := st.Import(incoming, adoptHeader, overwrite, onConflict); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(a.Stdout, "Import complete: +%d rows added, %d updated, %d kept local; +%d rulesets added, %d updated, %d skipped.\n",
-		res.RowsAdded, res.RowsUpdated, res.RowsKeptLocal,
-		res.RulesetsAdded, res.RulesetsUpdated, res.RulesetsSkipped)
+	fmt.Fprintln(a.Stdout, "Done.")
 	return nil
 }

@@ -172,7 +172,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; default filename is 'vpstore' placed directly in CWD (./vpstore) when -o is omitted. Any -o path without a file extension is treated as a directory (creating missing directories automatically and writing vpstore inside); paths with a real file extension (excluding dotfiles/trailing dots) name the target file directly. ensureParentDir reports a clear error if an existing regular file blocks directory creation. OS path validation blocks reserved Windows names, illegal chars, trailing space/dot, system roots, and active-store overwrite.",
+      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; default filename is 'vpstore' placed directly in CWD (./vpstore) when -o is omitted. Any -o path without a file extension is treated as a directory (creating missing directories automatically and writing vpstore inside); paths with a real file extension name the target file directly. ensureParentDir reports a clear error if an existing file blocks directory creation. ExportSelective includes full continuation chunk chains. vp import runs blind without master password (preserving multi-master-password stores and merging continuation chunks transparently) and simply prints 'Done.' on success.",
       "keywords": [
         "atomic-write",
         "backup",
@@ -190,7 +190,7 @@
         "internal/cli/commands_transfer.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T18:14:32Z"
+      "updated_at": "2026-11-27T18:42:11Z"
     },
     "project-overview": {
       "id": "project-overview",
@@ -294,13 +294,16 @@
     "storage-obfuscation": {
       "id": "storage-obfuscation",
       "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
-      "body": "Implemented in internal/store (store.go). Self-contained extensionless flat binary VPDB v1 stored at ~/.voidpass/store via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id over canonical address+account key, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds one-way SiteTag (HMAC-SHA256(K_lookup, 'voidpass:sitetag:' + address)[:16], never storing site addresses so list sites stays impossible while enabling zero-correlation site-first account discovery via FindSitesByAddress), Rotated bool, Expires, Username, Email, Note, RecoveryCodes, TOTP, SavedPassword, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes, fresh chaff replacement on DeleteSite and ReplaceSiteKey.",
+      "body": "Implemented in internal/crypto/crypto.go and internal/store/store.go. Self-contained extensionless flat binary VPDB v1 stored at ~/.voidpass/store (overridable via --store, VOIDPASS_STORE, VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header + JSON rulesets + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B ruleset name, 24B nonce, 1,040B XChaCha20-Poly1305 envelope with lookup_id AAD). Unlimited per-site storage via v1 framed envelopes (0x01 magic, backward compatible with legacy '{' JSON rows): payloads compress via flate when smaller and spill seamlessly across random-ID continuation rows linked by encrypted 32B NextID pointers inside the 1,024B padded envelopes. Continuation rows carry flagContinuation so FindSitesByAddress skips them while isRealRow protects them from MutateChaff; UpsertSite, ReplaceSiteKey, and DeleteSite chaff stale chains and ExportSelective includes full chains. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes.",
       "keywords": [
         "aad",
         "anti-forensics",
         "blind-index",
         "chaff",
+        "compression",
+        "continuation-chunks",
         "envelope",
+        "flate",
         "jitter",
         "obfuscation",
         "padding",
@@ -308,14 +311,15 @@
         "sitetag",
         "sqlite",
         "storage",
-        "totp"
+        "totp",
+        "unlimited"
       ],
       "refs": [
         "docs/security-and-storage.md",
         "internal/crypto/crypto.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T04:55:08Z"
+      "updated_at": "2026-11-27T18:42:11Z"
     }
   },
   "edges": [

@@ -113,7 +113,7 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 	_ = stA.UpsertSite(keys, lid2, rs2, 1000, "corp", crypto.EnvelopePayload{Note: "corp"})
 
 	// Selective export of only corp.example.com must include corp ruleset + fresh chaff.
-	selBytes, found, err := stA.ExportSelective([][crypto.LookupIDSize]byte{lid2}, 30)
+	selBytes, found, err := stA.ExportSelective(keys, [][crypto.LookupIDSize]byte{lid2}, 30)
 	if err != nil || found != 1 {
 		t.Fatalf("ExportSelective failed: found=%d err=%v", found, err)
 	}
@@ -238,5 +238,118 @@ func TestFindSitesByAddressSiteTag(t *testing.T) {
 
 	if none := st.FindSitesByAddress(keys, "unknown.example.org"); len(none) != 0 {
 		t.Fatalf("expected 0 matches for unknown site, got %d", len(none))
+	}
+}
+
+func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store")
+
+	st, err := New(testParams(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := crypto.DeriveStoreKeys("master-pw", st.Header.GlobalSalt[:], st.Header.Argon2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Repetitive 6 KB text note compresses cleanly into a single row!
+	lidComp := keys.LookupID("notes.example.com")
+	var rs1 [crypto.RotSaltSize]byte
+	_ = crypto.RandomBytes(rs1[:])
+	bigRepetitive := ""
+	for range 200 {
+		bigRepetitive += "Quarterly rotation note line for example site.\n"
+	}
+	beforeRows := len(st.Rows)
+	if err := st.UpsertSite(keys, lidComp, rs1, 1000, "", crypto.EnvelopePayload{
+		SiteTag: keys.SiteTag("notes.example.com"),
+		Name:    "Notes",
+		Note:    bigRepetitive,
+	}); err != nil {
+		t.Fatalf("UpsertSite repetitive note failed: %v", err)
+	}
+	if len(st.Rows) != beforeRows+1 {
+		t.Fatalf("expected compressible note to fit in 1 row, rows grew by %d", len(st.Rows)-beforeRows)
+	}
+
+	// 2. High-entropy ~8 KB payload forces multiple linked continuation chunks.
+	rawRand := make([]byte, 4096)
+	_ = crypto.RandomBytes(rawRand)
+	incompressible := make([]byte, 0, len(rawRand)*2)
+	const hexChars = "0123456789abcdef"
+	for _, b := range rawRand {
+		incompressible = append(incompressible, hexChars[b>>4], hexChars[b&0x0f])
+	}
+
+	lidHuge := keys.LookupID("huge.example.com")
+	var rs2 [crypto.RotSaltSize]byte
+	_ = crypto.RandomBytes(rs2[:])
+	hugePayload := crypto.EnvelopePayload{
+		SiteTag:       keys.SiteTag("huge.example.com"),
+		Name:          "Huge",
+		Username:      "alice",
+		Note:          string(incompressible),
+		RecoveryCodes: []string{"REC-1", "REC-2", "REC-3"},
+	}
+	rowsBeforeHuge := len(st.Rows)
+	if err := st.UpsertSite(keys, lidHuge, rs2, 2000, "", hugePayload); err != nil {
+		t.Fatalf("UpsertSite huge multi-chunk failed: %v", err)
+	}
+	if len(st.Rows) <= rowsBeforeHuge+1 {
+		t.Fatalf("expected multiple continuation rows for incompressible 8KB note, rows grew by %d", len(st.Rows)-rowsBeforeHuge)
+	}
+
+	// MutateChaff repeatedly must NEVER corrupt continuation chunks.
+	for range 10 {
+		if err := st.MutateChaff(keys); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Save, reload, ReadSite, and FindSitesByAddress must all reassemble the exact payload.
+	if err := st.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotHuge, found, err := reloaded.ReadSite(keys, lidHuge)
+	if err != nil || !found || gotHuge.Note != hugePayload.Note || gotHuge.Username != "alice" {
+		t.Fatalf("ReadSite huge mismatch: found=%v err=%v len=%d wantLen=%d", found, err, len(gotHuge.Note), len(hugePayload.Note))
+	}
+
+	// FindSitesByAddress must return ONLY the 1 primary match (never continuation chunks as separate sites).
+	matches := reloaded.FindSitesByAddress(keys, "huge.example.com")
+	if len(matches) != 1 || matches[0].Payload.Note != hugePayload.Note {
+		t.Fatalf("FindSitesByAddress expected 1 reassembled match, got %d", len(matches))
+	}
+
+	// Selective export + blind import preserves the entire multi-chunk chain!
+	selBytes, selFound, err := reloaded.ExportSelective(keys, [][crypto.LookupIDSize]byte{lidHuge}, 15)
+	if err != nil || selFound != 1 {
+		t.Fatalf("ExportSelective huge failed: found=%d err=%v", selFound, err)
+	}
+	incSel, err := Decode(selBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stB := &Store{}
+	if _, err := stB.Import(incSel, true, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, gotB, okB, err := stB.ReadSite(keys, lidHuge)
+	if err != nil || !okB || gotB.Note != hugePayload.Note {
+		t.Fatalf("blind import of multi-chunk site failed: ok=%v err=%v len=%d", okB, err, len(gotB.Note))
+	}
+
+	// DeleteSite chaffs primary + all continuation chunks.
+	if deleted, err := reloaded.DeleteSite(keys, lidHuge); err != nil || !deleted {
+		t.Fatalf("DeleteSite huge failed: deleted=%v err=%v", deleted, err)
+	}
+	if _, _, stillThere, _ := reloaded.ReadSite(keys, lidHuge); stillThere {
+		t.Fatalf("deleted huge site should not exist")
 	}
 }

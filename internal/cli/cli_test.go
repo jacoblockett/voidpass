@@ -506,9 +506,12 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	if err := a5.Run([]string{"export", "-o", expFile}); err != nil {
 		t.Fatalf("export failed: %v", err)
 	}
-	b1, _, _, _, _ := newTestApp(t, storeB, "master", now)
+	b1, outB1, _, _, _ := newTestApp(t, storeB, "master", now)
 	if err := b1.Run([]string{"import", expFile}); err != nil {
 		t.Fatalf("import into B failed: %v", err)
+	}
+	if strings.TrimSpace(outB1.String()) != "Done." {
+		t.Fatalf("expected plain 'Done.' on import, got %q", outB1.String())
 	}
 
 	b2, outB2, _, _, _ := newTestApp(t, storeB, "master", now)

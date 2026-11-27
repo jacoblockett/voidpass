@@ -262,14 +262,116 @@ func (s *Store) FindRow(lookupID [crypto.LookupIDSize]byte) (int, *Row, bool) {
 	return -1, nil, false
 }
 
-// ReadSite finds and decrypts the site row for lookupID. Returns found=false if absent.
+// assemblePayload follows any encrypted NextID continuation links starting from
+// firstFrame, reassembles the byte stream, and decodes the EnvelopePayload.
+func (s *Store) assemblePayload(keys *crypto.StoreKeys, primaryID [crypto.LookupIDSize]byte, firstFrame crypto.EnvelopeFrame) (crypto.EnvelopePayload, error) {
+	if !firstFrame.HasNext {
+		return crypto.DecodePayloadStream(firstFrame.Data, firstFrame.Compressed)
+	}
+
+	stream := make([]byte, 0, len(firstFrame.Data)*2)
+	stream = append(stream, firstFrame.Data...)
+
+	visited := map[[crypto.LookupIDSize]byte]bool{primaryID: true}
+	nextID := firstFrame.NextID
+	for {
+		if visited[nextID] {
+			return crypto.EnvelopePayload{}, fmt.Errorf("corrupt continuation chain cycle")
+		}
+		visited[nextID] = true
+
+		_, nextRow, ok := s.FindRow(nextID)
+		if !ok {
+			return crypto.EnvelopePayload{}, fmt.Errorf("missing continuation chunk in store")
+		}
+		f, err := crypto.OpenEnvelopeFrame(nextRow.Envelope, keys.RowKey(nextID), nextRow.Nonce, nextID)
+		if err != nil {
+			return crypto.EnvelopePayload{}, err
+		}
+		if !f.IsContinuation {
+			return crypto.EnvelopePayload{}, fmt.Errorf("corrupt continuation chunk flag")
+		}
+		stream = append(stream, f.Data...)
+		if !f.HasNext {
+			break
+		}
+		nextID = f.NextID
+	}
+
+	return crypto.DecodePayloadStream(stream, firstFrame.Compressed)
+}
+
+// collectContinuationIDs returns the lookup IDs of all continuation chunks
+// linked after primaryID (excluding primaryID itself).
+func (s *Store) collectContinuationIDs(keys *crypto.StoreKeys, primaryID [crypto.LookupIDSize]byte) [][crypto.LookupIDSize]byte {
+	if keys == nil {
+		return nil
+	}
+	_, row, ok := s.FindRow(primaryID)
+	if !ok {
+		return nil
+	}
+	frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(primaryID), row.Nonce, primaryID)
+	if err != nil || !frame.HasNext {
+		return nil
+	}
+
+	var ids [][crypto.LookupIDSize]byte
+	visited := map[[crypto.LookupIDSize]byte]bool{primaryID: true}
+	nextID := frame.NextID
+	for {
+		if visited[nextID] {
+			break
+		}
+		visited[nextID] = true
+		ids = append(ids, nextID)
+
+		_, nextRow, ok := s.FindRow(nextID)
+		if !ok {
+			break
+		}
+		f, err := crypto.OpenEnvelopeFrame(nextRow.Envelope, keys.RowKey(nextID), nextRow.Nonce, nextID)
+		if err != nil || !f.HasNext {
+			break
+		}
+		nextID = f.NextID
+	}
+	return ids
+}
+
+func (s *Store) chaffContinuationChain(keys *crypto.StoreKeys, primaryID [crypto.LookupIDSize]byte) error {
+	contIDs := s.collectContinuationIDs(keys, primaryID)
+	if len(contIDs) == 0 {
+		return nil
+	}
+	names := s.plausibleRulesetNames()
+	for _, cid := range contIDs {
+		if idx, _, ok := s.FindRow(cid); ok {
+			chaff, err := newChaffRow(names)
+			if err != nil {
+				return err
+			}
+			s.Rows[idx] = chaff
+		}
+	}
+	return nil
+}
+
+// ReadSite finds and decrypts the site row (and any continuation chunks) for lookupID.
+// Returns found=false if absent.
 func (s *Store) ReadSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte) (*Row, crypto.EnvelopePayload, bool, error) {
 	_, row, ok := s.FindRow(lookupID)
 	if !ok {
 		return nil, crypto.EnvelopePayload{}, false, nil
 	}
-	rowKey := keys.RowKey(lookupID)
-	payload, err := crypto.OpenEnvelope(row.Envelope, rowKey, row.Nonce, lookupID)
+	frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(lookupID), row.Nonce, lookupID)
+	if err != nil {
+		return nil, crypto.EnvelopePayload{}, true, err
+	}
+	if frame.IsContinuation {
+		return nil, crypto.EnvelopePayload{}, false, nil
+	}
+	payload, err := s.assemblePayload(keys, lookupID, frame)
 	if err != nil {
 		return nil, crypto.EnvelopePayload{}, true, err
 	}
@@ -282,9 +384,9 @@ type SiteMatch struct {
 	Payload crypto.EnvelopePayload
 }
 
-// FindSitesByAddress scans authenticated real envelopes in memory and returns
-// all stored profiles belonging to normalizedAddress using its one-way SiteTag
-// (plus any legacy default row matching LookupID(normalizedAddress)).
+// FindSitesByAddress scans authenticated real primary envelopes in memory and
+// returns all stored profiles belonging to normalizedAddress using its one-way
+// SiteTag (plus any legacy default row matching LookupID(normalizedAddress)).
 func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress string) []SiteMatch {
 	if keys == nil || len(s.Rows) == 0 {
 		return nil
@@ -295,8 +397,11 @@ func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress str
 	var matches []SiteMatch
 	for i := range s.Rows {
 		row := s.Rows[i]
-		rowKey := keys.RowKey(row.LookupID)
-		payload, err := crypto.OpenEnvelope(row.Envelope, rowKey, row.Nonce, row.LookupID)
+		frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(row.LookupID), row.Nonce, row.LookupID)
+		if err != nil || frame.IsContinuation {
+			continue
+		}
+		payload, err := s.assemblePayload(keys, row.LookupID, frame)
 		if err != nil {
 			continue
 		}
@@ -313,10 +418,14 @@ func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress str
 	return matches
 }
 
-// ReplaceSiteKey atomically replaces an existing site's old lookup_id row with
-// fresh chaff and writes the updated site at newLookupID.
+// ReplaceSiteKey atomically replaces an existing site's old lookup_id row (and
+// any linked continuation chunks) with fresh chaff and writes the updated site
+// at newLookupID.
 func (s *Store) ReplaceSiteKey(keys *crypto.StoreKeys, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if oldLookupID != newLookupID {
+		if err := s.chaffContinuationChain(keys, oldLookupID); err != nil {
+			return err
+		}
 		if idx, _, ok := s.FindRow(oldLookupID); ok {
 			chaff, err := newChaffRow(s.plausibleRulesetNames())
 			if err != nil {
@@ -328,47 +437,86 @@ func (s *Store) ReplaceSiteKey(keys *crypto.StoreKeys, oldLookupID, newLookupID 
 	return s.UpsertSite(keys, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
 }
 
-// UpsertSite encrypts payload into a fixed-size envelope, inserts or updates
-// the matching row, and mutates 5-10% of verified chaff rows.
+// UpsertSite compresses and encrypts payload into one or more uniform 1,184-byte
+// rows (chaining continuation chunks when needed), chaffs any stale continuation
+// rows, and mutates 5-10% of verified chaff rows.
 func (s *Store) UpsertSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if len(rulesetName) > RulesetNameMaxBytes {
 		return fmt.Errorf("ruleset name %q exceeds %d bytes", rulesetName, RulesetNameMaxBytes)
 	}
 
-	var nonce [crypto.NonceSize]byte
-	if err := crypto.RandomBytes(nonce[:]); err != nil {
+	if err := s.chaffContinuationChain(keys, lookupID); err != nil {
 		return err
 	}
-	rowKey := keys.RowKey(lookupID)
-	env, err := crypto.SealEnvelope(payload, rowKey, nonce, lookupID)
+
+	chunks, compressed, err := crypto.EncodePayloadChunks(payload)
 	if err != nil {
 		return err
 	}
 
-	row := Row{
-		LookupID:  lookupID,
-		RotSalt:   rotSalt,
-		RotatedAt: rotatedAt,
-		Ruleset:   rulesetName,
-		Nonce:     nonce,
-		Envelope:  env,
+	chunkIDs := make([][crypto.LookupIDSize]byte, len(chunks))
+	chunkIDs[0] = lookupID
+	for i := 1; i < len(chunks); i++ {
+		if err := crypto.RandomBytes(chunkIDs[i][:]); err != nil {
+			return err
+		}
 	}
 
-	if idx, _, ok := s.FindRow(lookupID); ok {
-		s.Rows[idx] = row
-	} else {
-		s.Rows = append(s.Rows, row)
+	for i, data := range chunks {
+		var nonce [crypto.NonceSize]byte
+		if err := crypto.RandomBytes(nonce[:]); err != nil {
+			return err
+		}
+		frame := crypto.EnvelopeFrame{
+			Compressed:     compressed,
+			HasNext:        i+1 < len(chunks),
+			IsContinuation: i > 0,
+			Data:           data,
+		}
+		if frame.HasNext {
+			frame.NextID = chunkIDs[i+1]
+		}
+
+		cid := chunkIDs[i]
+		env, err := crypto.SealEnvelopeFrame(frame, keys.RowKey(cid), nonce, cid)
+		if err != nil {
+			return err
+		}
+
+		row := Row{
+			LookupID:  cid,
+			RotatedAt: rotatedAt,
+			Nonce:     nonce,
+			Envelope:  env,
+		}
+		if i == 0 {
+			row.RotSalt = rotSalt
+			row.Ruleset = rulesetName
+		} else {
+			if err := crypto.RandomBytes(row.RotSalt[:]); err != nil {
+				return err
+			}
+		}
+
+		if idx, _, ok := s.FindRow(cid); ok {
+			s.Rows[idx] = row
+		} else {
+			s.Rows = append(s.Rows, row)
+		}
 	}
 
 	return s.MutateChaff(keys)
 }
 
-// DeleteSite overwrites the matching row with fresh chaff (preserving row count)
-// and mutates 5-10% of other chaff rows.
+// DeleteSite overwrites the matching row (and any linked continuation chunks)
+// with fresh chaff and mutates 5-10% of other chaff rows.
 func (s *Store) DeleteSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte) (bool, error) {
 	idx, _, ok := s.FindRow(lookupID)
 	if !ok {
 		return false, nil
+	}
+	if err := s.chaffContinuationChain(keys, lookupID); err != nil {
+		return false, err
 	}
 	chaff, err := newChaffRow(s.plausibleRulesetNames())
 	if err != nil {
@@ -470,18 +618,24 @@ func (s *Store) ExportFull(keys *crypto.StoreKeys) ([]byte, error) {
 	return clone.Encode()
 }
 
-// ExportSelective exports only rows matching lookupIDs (plus referenced rulesets),
-// padded with newly generated chaff rows to obscure account count.
-func (s *Store) ExportSelective(lookupIDs [][crypto.LookupIDSize]byte, minChaff int) ([]byte, int, error) {
+// ExportSelective exports only rows matching lookupIDs (including any linked
+// continuation chunks and referenced rulesets), padded with newly generated
+// chaff rows to obscure account count.
+func (s *Store) ExportSelective(keys *crypto.StoreKeys, lookupIDs [][crypto.LookupIDSize]byte, minChaff int) ([]byte, int, error) {
 	wanted := make(map[[crypto.LookupIDSize]byte]bool, len(lookupIDs))
+	primaryWanted := make(map[[crypto.LookupIDSize]byte]bool, len(lookupIDs))
 	for _, id := range lookupIDs {
 		wanted[id] = true
+		primaryWanted[id] = true
+		for _, cid := range s.collectContinuationIDs(keys, id) {
+			wanted[cid] = true
+		}
 	}
 
 	exp := &Store{
 		Header:   s.Header,
 		Rulesets: make(map[string]ruleset.Ruleset),
-		Rows:     make([]Row, 0, len(lookupIDs)+minChaff),
+		Rows:     make([]Row, 0, len(wanted)+minChaff),
 	}
 	exp.Header.Flags &^= FlagRulesetsOnly
 
@@ -489,7 +643,9 @@ func (s *Store) ExportSelective(lookupIDs [][crypto.LookupIDSize]byte, minChaff 
 	for i := range s.Rows {
 		if wanted[s.Rows[i].LookupID] {
 			exp.Rows = append(exp.Rows, s.Rows[i])
-			found++
+			if primaryWanted[s.Rows[i].LookupID] {
+				found++
+			}
 			if rn := s.Rows[i].Ruleset; rn != "" {
 				if r, ok := s.Rulesets[rn]; ok {
 					exp.Rulesets[rn] = r
@@ -644,7 +800,7 @@ func isRealRow(keys *crypto.StoreKeys, row *Row) bool {
 		return false
 	}
 	rowKey := keys.RowKey(row.LookupID)
-	_, err := crypto.OpenEnvelope(row.Envelope, rowKey, row.Nonce, row.LookupID)
+	_, err := crypto.OpenEnvelopeFrame(row.Envelope, rowKey, row.Nonce, row.LookupID)
 	return err == nil
 }
 
