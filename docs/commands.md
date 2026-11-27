@@ -117,6 +117,16 @@ vp store
 - `vp import <file>` merges rows by keeping newer rotations, and prompts on ruleset conflicts unless `--overwrite` is passed.
 - `vp store` opens your local store location in the system file explorer.
 
+## Version
+
+```text
+vp version
+vp -v
+vp --version
+```
+
+Prints the installed VoidPass version (for example, `VoidPass v1.0.0`).
+
 ## Duration Formats
 
 `d` (days), `w` (weeks), `mo` (months), `y` (years). Examples: `14d`, `6w`, `3mo`, `1y`.

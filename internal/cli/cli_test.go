@@ -505,6 +505,20 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("unexpected vp store result: opened=%q out=%q", openedPath, outStore.String())
 	}
 
+	// Verify vp -v / --version / version formatting.
+	origVer := Version
+	Version = "1.0.0"
+	defer func() { Version = origVer }()
+	for _, flag := range []string{"-v", "--version", "version"} {
+		aVer, outVer, _, _, _ := newTestApp(t, storeA, "master", now)
+		if err := aVer.Run([]string{flag}); err != nil {
+			t.Fatalf("vp %s failed: %v", flag, err)
+		}
+		if strings.TrimSpace(outVer.String()) != "VoidPass v1.0.0" {
+			t.Fatalf("vp %s = %q, want %q", flag, strings.TrimSpace(outVer.String()), "VoidPass v1.0.0")
+		}
+	}
+
 	a5, _, _, _, _ := newTestApp(t, storeA, "master", now)
 	if err := a5.Run([]string{"export", expFile}); err != nil {
 		t.Fatalf("export failed: %v", err)

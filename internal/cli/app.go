@@ -17,6 +17,21 @@ import (
 	"github.com/spf13/pflag"
 )
 
+// Version is overridden at build time via -ldflags for release builds.
+var Version = "dev"
+
+// FormatVersion returns the human-readable VoidPass version string.
+func FormatVersion() string {
+	v := strings.TrimSpace(Version)
+	if v == "" || v == "dev" {
+		return "VoidPass dev"
+	}
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return "VoidPass " + v
+}
+
 // App holds wired dependencies for running the VoidPass CLI cleanly in
 // production and isolated end-to-end tests.
 type App struct {
@@ -113,6 +128,9 @@ func (a *App) runInternal(args []string) error {
 	switch args[0] {
 	case "-h", "--help", "help":
 		a.printHelp()
+		return nil
+	case "-v", "--version", "version":
+		fmt.Fprintln(a.Stdout, FormatVersion())
 		return nil
 	case "create":
 		return a.dispatchVerbNoun("create", args[1:])
@@ -478,5 +496,8 @@ Site Commands:
 Portability & Store:
   vp export [directory]
   vp import <file> [--overwrite]
-  vp store`)
+  vp store
+
+Info:
+  vp version, -v, --version`)
 }
