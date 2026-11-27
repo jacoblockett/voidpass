@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jacoblockett/voidpass/internal/crypto"
@@ -18,19 +19,17 @@ func (a *App) cmdCreateRuleset(args []string) error {
 	fs.SetOutput(a.Stderr)
 
 	var (
-		length      int
-		charsetSpec string
-		sameCharMax int
-		atLeastList []string
-		atMostList  []string
-		banChars    string
+		length          int
+		charsetSpec     string
+		sameCharMaxList []string
+		atLeastList     []string
+		atMostList      []string
 	)
 	fs.IntVarP(&length, "length", "l", 0, "exact password length")
 	fs.StringVarP(&charsetSpec, "charset", "c", "", "charset preset or literal characters")
-	fs.IntVarP(&sameCharMax, "same-char-max", "s", 0, "max occurrences of any single character (0 = unlimited)")
+	fs.StringArrayVarP(&sameCharMaxList, "same-char-max", "s", nil, "repeatable repeat-cap constraint N:class|chars (or N for full charset)")
 	fs.StringArrayVarP(&atLeastList, "at-least", "a", nil, "repeatable minimum constraint N:class|chars")
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "repeatable maximum constraint N:class|chars")
-	fs.StringVarP(&banChars, "ban", "b", "", "banned characters (shorthand for --at-most 0:<chars>)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -42,7 +41,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 	}
 
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
-		fs.Changed("at-least") || fs.Changed("at-most") || fs.Changed("ban")
+		fs.Changed("at-least") || fs.Changed("at-most")
 	promptedName := fs.NArg() == 0
 
 	var (
@@ -80,7 +79,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		case 1:
 			if !anyFlag {
 				a.setBackEnabled(a.backDepth > 0 || promptedName)
-				r, err = a.Prompter.RulesetBuilder(nil)
+				r, err = a.Prompter.RulesetBuilder(name, nil)
 				if errors.Is(err, ui.ErrBack) {
 					if promptedName {
 						step = 0
@@ -98,7 +97,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 				if charsetSpec == "" {
 					charsetSpec = "alnum-symbols"
 				}
-				r, err = buildRulesetFromFlags(length, charsetSpec, sameCharMax, atLeastList, atMostList, banChars)
+				r, err = buildRulesetFromFlags(length, charsetSpec, sameCharMaxList, atLeastList, atMostList)
 				if err != nil {
 					return err
 				}
@@ -115,7 +114,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Created ruleset %q (length %d).\n", name, r.Length)
+	fmt.Fprintf(a.Stdout, "Created ruleset %q.\n", name)
 	return nil
 }
 
@@ -144,24 +143,33 @@ func (a *App) cmdGetRuleset(args []string) error {
 		return noticef("ruleset %q not found", name)
 	}
 
-	fmt.Fprintf(a.Stdout, "Ruleset: %s\n", name)
-	fmt.Fprintf(a.Stdout, "Length: %d\n", r.Length)
-	fmt.Fprintf(a.Stdout, "Charset (%d chars): %s\n", len([]rune(r.Charset)), r.Charset)
-	if r.SameCharMax > 0 {
-		fmt.Fprintf(a.Stdout, "Same-char max: %d\n", r.SameCharMax)
-	} else {
-		fmt.Fprintf(a.Stdout, "Same-char max: unlimited\n")
+	rows := []kvRow{
+		{Label: "Name", Lines: []string{name}},
+		{Label: "Length", Lines: []string{strconv.Itoa(r.Length)}},
+		{Label: "Charset", Lines: []string{ruleset.DisplayCharset(r.Charset)}},
 	}
-	for _, c := range r.AtLeastConstraints {
-		fmt.Fprintf(a.Stdout, "At least: %d of %s\n", c.Iterations, c.Charset)
-	}
-	for _, c := range r.AtMostConstraints {
-		if c.Iterations == 0 {
-			fmt.Fprintf(a.Stdout, "Banned: %s\n", c.Charset)
-		} else {
-			fmt.Fprintf(a.Stdout, "At most: %d of %s\n", c.Iterations, c.Charset)
+	if len(r.SameCharMaxConstraints) > 0 {
+		lines := make([]string, len(r.SameCharMaxConstraints))
+		for i, c := range r.SameCharMaxConstraints {
+			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
 		}
+		rows = append(rows, kvRow{Label: "Same-char max", Lines: lines})
 	}
+	if len(r.AtLeastConstraints) > 0 {
+		lines := make([]string, len(r.AtLeastConstraints))
+		for i, c := range r.AtLeastConstraints {
+			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
+		}
+		rows = append(rows, kvRow{Label: "At least", Lines: lines})
+	}
+	if len(r.AtMostConstraints) > 0 {
+		lines := make([]string, len(r.AtMostConstraints))
+		for i, c := range r.AtMostConstraints {
+			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
+		}
+		rows = append(rows, kvRow{Label: "At most", Lines: lines})
+	}
+	writeAlignedKV(a.Stdout, rows)
 	return nil
 }
 
@@ -171,13 +179,11 @@ func (a *App) cmdListRulesets(_ []string) error {
 		return err
 	}
 	if !exists || len(st.Rulesets) == 0 {
-		fmt.Fprintln(a.Stdout, "No custom rulesets stored. (Built-in default: length 12, printable ASCII, >=1 upper/lower/digit/symbol.)")
+		fmt.Fprintln(a.Stdout, "No custom rulesets stored.")
 		return nil
 	}
 	for _, name := range sortedRulesetNames(st) {
-		r := st.Rulesets[name]
-		fmt.Fprintf(a.Stdout, "%s\tlength=%d\tcharset=%d\talc=%d\tamc=%d\tscm=%d\n",
-			name, r.Length, len([]rune(r.Charset)), len(r.AtLeastConstraints), len(r.AtMostConstraints), r.SameCharMax)
+		fmt.Fprintln(a.Stdout, name)
 	}
 	return nil
 }
@@ -187,20 +193,18 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	fs.SetOutput(a.Stderr)
 
 	var (
-		length      int
-		charsetSpec string
-		sameCharMax int
-		atLeastList []string
-		atMostList  []string
-		banChars    string
-		force       bool
+		length          int
+		charsetSpec     string
+		sameCharMaxList []string
+		atLeastList     []string
+		atMostList      []string
+		force           bool
 	)
 	fs.IntVarP(&length, "length", "l", 0, "exact password length")
 	fs.StringVarP(&charsetSpec, "charset", "c", "", "charset preset or literal characters")
-	fs.IntVarP(&sameCharMax, "same-char-max", "s", 0, "max occurrences of any single character (0 = unlimited)")
+	fs.StringArrayVarP(&sameCharMaxList, "same-char-max", "s", nil, "replace repeat-cap constraints N:class|chars (or N for full charset)")
 	fs.StringArrayVarP(&atLeastList, "at-least", "a", nil, "replace minimum constraints N:class|chars")
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "replace maximum constraints N:class|chars")
-	fs.StringVarP(&banChars, "ban", "b", "", "banned characters (adds --at-most 0:<chars>)")
 	fs.BoolVar(&force, "force", false, "update even when active sites reference this ruleset")
 
 	if err := fs.Parse(args); err != nil {
@@ -216,17 +220,17 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	}
 
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
-		fs.Changed("at-least") || fs.Changed("at-most") || fs.Changed("ban")
+		fs.Changed("at-least") || fs.Changed("at-most")
 	promptedName := fs.NArg() == 0
 
 	var (
-		name         string
-		existing     ruleset.Ruleset
-		updated      ruleset.Ruleset
-		builderSeed  *ruleset.Ruleset
-		masterPW     string
-		keys         *crypto.StoreKeys
-		refs         int
+		name        string
+		existing    ruleset.Ruleset
+		updated     ruleset.Ruleset
+		builderSeed *ruleset.Ruleset
+		masterPW    string
+		keys        *crypto.StoreKeys
+		refs        int
 	)
 
 	step := 0
@@ -261,7 +265,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 			updated = existing
 			if !anyFlag {
 				a.setBackEnabled(a.backDepth > 0 || promptedName)
-				updated, err = a.Prompter.RulesetBuilder(builderSeed)
+				updated, err = a.Prompter.RulesetBuilder(name, builderSeed)
 				if errors.Is(err, ui.ErrBack) {
 					if promptedName {
 						step = 0
@@ -282,7 +286,14 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 					updated.Charset = ruleset.ResolveCharset(charsetSpec)
 				}
 				if fs.Changed("same-char-max") {
-					updated.SameCharMax = sameCharMax
+					updated.SameCharMaxConstraints = nil
+					for _, spec := range sameCharMaxList {
+						c, err := parseSCMFlag(spec, updated.Charset)
+						if err != nil {
+							return err
+						}
+						updated.SameCharMaxConstraints = append(updated.SameCharMaxConstraints, c)
+					}
 				}
 				if fs.Changed("at-least") {
 					updated.AtLeastConstraints = nil
@@ -294,23 +305,14 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 						updated.AtLeastConstraints = append(updated.AtLeastConstraints, c)
 					}
 				}
-				if fs.Changed("at-most") || fs.Changed("ban") {
-					if fs.Changed("at-most") {
-						updated.AtMostConstraints = nil
-						for _, spec := range atMostList {
-							c, err := ruleset.ParseConstraint("AMC", spec)
-							if err != nil {
-								return err
-							}
-							updated.AtMostConstraints = append(updated.AtMostConstraints, c)
+				if fs.Changed("at-most") {
+					updated.AtMostConstraints = nil
+					for _, spec := range atMostList {
+						c, err := ruleset.ParseConstraint("AMC", spec)
+						if err != nil {
+							return err
 						}
-					}
-					if fs.Changed("ban") && banChars != "" {
-						updated.AtMostConstraints = append(updated.AtMostConstraints, ruleset.IterationConstraint{
-							Type:       "AMC",
-							Iterations: 0,
-							Charset:    ruleset.DedupeString(banChars),
-						})
+						updated.AtMostConstraints = append(updated.AtMostConstraints, c)
 					}
 				}
 			}
@@ -483,13 +485,35 @@ func validateRulesetName(name string) error {
 	return nil
 }
 
-func buildRulesetFromFlags(length int, charsetSpec string, scm int, atLeastList, atMostList []string, banChars string) (ruleset.Ruleset, error) {
+func parseSCMFlag(spec, defaultCharset string) (ruleset.IterationConstraint, error) {
+	if strings.Contains(spec, ":") {
+		return ruleset.ParseConstraint("SCM", spec)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(spec))
+	if err != nil || n < 1 {
+		return ruleset.IterationConstraint{}, fmt.Errorf("invalid same-char max constraint %q (expected N:class|chars or N >= 1)", spec)
+	}
+	return ruleset.IterationConstraint{
+		Type:       "SCM",
+		Iterations: n,
+		Charset:    ruleset.DedupeString(defaultCharset),
+	}, nil
+}
+
+func buildRulesetFromFlags(length int, charsetSpec string, scmList, atLeastList, atMostList []string) (ruleset.Ruleset, error) {
+	cs := ruleset.ResolveCharset(charsetSpec)
 	r := ruleset.Ruleset{
 		Length:               length,
 		PasswordTTLIncrement: 3,
 		PasswordTTLUnit:      1,
-		Charset:              ruleset.ResolveCharset(charsetSpec),
-		SameCharMax:          scm,
+		Charset:              cs,
+	}
+	for _, spec := range scmList {
+		c, err := parseSCMFlag(spec, cs)
+		if err != nil {
+			return ruleset.Ruleset{}, err
+		}
+		r.SameCharMaxConstraints = append(r.SameCharMaxConstraints, c)
 	}
 	for _, spec := range atLeastList {
 		c, err := ruleset.ParseConstraint("ALC", spec)
@@ -504,13 +528,6 @@ func buildRulesetFromFlags(length int, charsetSpec string, scm int, atLeastList,
 			return ruleset.Ruleset{}, err
 		}
 		r.AtMostConstraints = append(r.AtMostConstraints, c)
-	}
-	if banChars != "" {
-		r.AtMostConstraints = append(r.AtMostConstraints, ruleset.IterationConstraint{
-			Type:       "AMC",
-			Iterations: 0,
-			Charset:    ruleset.DedupeString(banChars),
-		})
 	}
 	return r, nil
 }

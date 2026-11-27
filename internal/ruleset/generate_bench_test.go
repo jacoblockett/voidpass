@@ -67,7 +67,7 @@ func BenchmarkGenerate_AtLeast4AlnumSorted(b *testing.B) {
 
 func BenchmarkGenerate_Heavy64Char20Each(b *testing.B) {
 	r := baseRule(64, csAlnumSymbols)
-	r.SameCharMax = 3
+	r.SameCharMaxConstraints = []IterationConstraint{scm(3, csAlnumSymbols)}
 	r.AtLeastConstraints = []IterationConstraint{
 		alc(20, csUpper), alc(20, csLower), alc(10, csDigits), alc(10, csSymbols),
 	}

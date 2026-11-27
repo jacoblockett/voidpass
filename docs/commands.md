@@ -55,10 +55,9 @@ vp delete ruleset <name> [--force]     # alias: rm
 | --- | --- | --- |
 | `--length <N>` | `-l` | Exact password length (`>= 1`). |
 | `--charset <preset\|chars>` | `-c` | Allowed characters (preset name or literal string). |
-| `--same-char-max <N>` | `-s` | Max repeats of any single character (`0` = unlimited). |
+| `--same-char-max <N:set>` | `-s` | Repeatable. Cap repeats of any single character in a set (`N` alone applies to the full charset). |
 | `--at-least <N:set>` | `-a` | Repeatable. Require at least `N` characters from a class or literal string. |
 | `--at-most <N:set>` | `-x` | Repeatable. Allow at most `N` characters from a class or literal string. |
-| `--ban <chars>` | `-b` | Exclude specific characters (shorthand for `--at-most 0:<chars>`). |
 | `--force` | | Skip reference confirmation on `update`, or delete referenced ruleset on `delete` (reverting sites to default). |
 
 ## Sites

@@ -9,6 +9,48 @@ import (
 	"strings"
 )
 
+type presetEntry struct {
+	name      string
+	canonical string
+}
+
+var sortedPresets = []presetEntry{
+	{name: "Alphanumeric + Symbols", canonical: normalizeSortedRunes(PresetAlnumSymbols)},
+	{name: "Alphanumeric", canonical: normalizeSortedRunes(PresetAlnum)},
+	{name: "Alphabetic", canonical: normalizeSortedRunes(PresetAlpha)},
+	{name: "Uppercase", canonical: normalizeSortedRunes(PresetUpper)},
+	{name: "Lowercase", canonical: normalizeSortedRunes(PresetLower)},
+	{name: "Numeric", canonical: normalizeSortedRunes(PresetNumeric)},
+	{name: "Symbols", canonical: normalizeSortedRunes(PresetSymbols)},
+}
+
+func normalizeSortedRunes(s string) string {
+	rs := []rune(DedupeString(s))
+	slices.Sort(rs)
+	return string(rs)
+}
+
+// PresetName recognizes whether charset matches any built-in preset after
+// deduplicating and sorting its characters.
+func PresetName(charset string) (string, bool) {
+	norm := normalizeSortedRunes(charset)
+	for _, p := range sortedPresets {
+		if norm == p.canonical {
+			return p.name, true
+		}
+	}
+	return "", false
+}
+
+// DisplayCharset returns the matching built-in preset name when charset equals
+// a preset, or the deduplicated literal character string otherwise.
+func DisplayCharset(charset string) string {
+	if name, ok := PresetName(charset); ok {
+		return name
+	}
+	return DedupeString(charset)
+}
+
 // ResolveCharset expands a named preset (case-insensitive) or returns the
 // literal deduplicated character set string.
 func ResolveCharset(spec string) string {
@@ -33,7 +75,7 @@ func ResolveCharset(spec string) string {
 }
 
 // ParseConstraint parses "<N>:<preset|chars>" into an IterationConstraint.
-// kind must be "ALC" (N >= 1) or "AMC" (N >= 0).
+// kind must be "ALC" (N >= 1), "AMC" (N >= 0), or "SCM" (N >= 1).
 func ParseConstraint(kind, spec string) (IterationConstraint, error) {
 	parts := strings.SplitN(spec, ":", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -44,11 +86,19 @@ func ParseConstraint(kind, spec string) (IterationConstraint, error) {
 	if err != nil {
 		return IterationConstraint{}, fmt.Errorf("invalid constraint count in %q", spec)
 	}
-	if kind == "ALC" && n < 1 {
-		return IterationConstraint{}, fmt.Errorf("at-least count must be >= 1 in %q", spec)
-	}
-	if kind == "AMC" && n < 0 {
-		return IterationConstraint{}, fmt.Errorf("at-most count must be >= 0 in %q", spec)
+	switch kind {
+	case "ALC":
+		if n < 1 {
+			return IterationConstraint{}, fmt.Errorf("at-least count must be >= 1 in %q", spec)
+		}
+	case "AMC":
+		if n < 0 {
+			return IterationConstraint{}, fmt.Errorf("at-most count must be >= 0 in %q", spec)
+		}
+	case "SCM":
+		if n < 1 {
+			return IterationConstraint{}, fmt.Errorf("same-char max count must be >= 1 in %q", spec)
+		}
 	}
 
 	cs := ResolveCharset(parts[1])
@@ -64,8 +114,10 @@ func CheckSatisfiable(r Ruleset) error {
 	if r.Length < 1 {
 		return fmt.Errorf("length must be >= 1")
 	}
-	if r.SameCharMax < 0 {
-		return fmt.Errorf("same-char-max must be >= 0")
+	for _, c := range r.SameCharMaxConstraints {
+		if c.Iterations < 1 {
+			return fmt.Errorf("same-char max count must be >= 1")
+		}
 	}
 	if len(DedupeString(r.Charset)) == 0 {
 		return fmt.Errorf("charset must contain at least one character")
@@ -81,15 +133,10 @@ func (r Ruleset) CanonicalString() string {
 		N int    `json:"n"`
 		C string `json:"c"`
 	}
-	normSet := func(s string) string {
-		rs := []rune(DedupeString(s))
-		slices.Sort(rs)
-		return string(rs)
-	}
 	normList := func(in []IterationConstraint) []canonConstraint {
 		out := make([]canonConstraint, 0, len(in))
 		for _, c := range in {
-			out = append(out, canonConstraint{N: c.Iterations, C: normSet(c.Charset)})
+			out = append(out, canonConstraint{N: c.Iterations, C: normalizeSortedRunes(c.Charset)})
 		}
 		sort.Slice(out, func(i, j int) bool {
 			if out[i].N != out[j].N {
@@ -103,13 +150,13 @@ func (r Ruleset) CanonicalString() string {
 	payload := struct {
 		L   int               `json:"l"`
 		C   string            `json:"c"`
-		SCM int               `json:"scm"`
+		SCM []canonConstraint `json:"scm,omitempty"`
 		ALC []canonConstraint `json:"alc,omitempty"`
 		AMC []canonConstraint `json:"amc,omitempty"`
 	}{
 		L:   r.Length,
-		C:   normSet(r.Charset),
-		SCM: r.SameCharMax,
+		C:   normalizeSortedRunes(r.Charset),
+		SCM: normList(r.SameCharMaxConstraints),
 		ALC: normList(r.AtLeastConstraints),
 		AMC: normList(r.AtMostConstraints),
 	}

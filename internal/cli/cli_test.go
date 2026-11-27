@@ -79,7 +79,7 @@ func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
 	}
 	return "cancel", nil
 }
-func (p *testPrompter) RulesetBuilder(*ruleset.Ruleset) (ruleset.Ruleset, error) {
+func (p *testPrompter) RulesetBuilder(string, *ruleset.Ruleset) (ruleset.Ruleset, error) {
 	return ruleset.DefaultRuleset(), nil
 }
 func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string) (ui.SitePromptInput, error) {
@@ -370,19 +370,53 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		"create", "ruleset", "bank",
 		"-l", "16", "-c", "alnum",
 		"-a", "2:upper", "-a", "2:numeric",
-		"-s", "2",
+		"-s", "2:alnum",
 	}); err != nil {
 		t.Fatalf("create ruleset failed: %v", err)
 	}
 
+	// Verify list rulesets prints just names (no one-liner clutter).
 	a2, out2, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a2.Run([]string{"ls", "rulesets"}); err != nil || !strings.Contains(out2.String(), "bank") {
+	if err := a2.Run([]string{"ls", "rulesets"}); err != nil || strings.TrimSpace(out2.String()) != "bank" {
 		t.Fatalf("ls rulesets failed: out=%q err=%v", out2.String(), err)
 	}
 
+	// Verify get ruleset uses aligned Name / Length / Charset preset / Same-char max / At least.
+	aGetRS, outGetRS, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aGetRS.Run([]string{"get", "ruleset", "bank"}); err != nil {
+		t.Fatalf("get ruleset failed: %v", err)
+	}
+	rsOut := outGetRS.String()
+	if !strings.Contains(rsOut, "Name           bank") ||
+		!strings.Contains(rsOut, "Charset        Alphanumeric") ||
+		!strings.Contains(rsOut, "Same-char max  2 of Alphanumeric") ||
+		!strings.Contains(rsOut, "At least       2 of Uppercase") ||
+		strings.Contains(rsOut, "chars)") {
+		t.Fatalf("unexpected aligned get ruleset output:\n%s", rsOut)
+	}
+
+	// Verify --info on unknown site returns NoticeError (no stateless info block).
+	aNoInfo, _, _, _, _ := newTestApp(t, storeA, "master", now)
+	errNoInfo := aNoInfo.Run([]string{"unknown.example.com", "--info"})
+	var notice *NoticeError
+	if !errors.As(errNoInfo, &notice) {
+		t.Fatalf("expected NoticeError for --info on unstored site, got %v", errNoInfo)
+	}
+
+	// Verify aligned site info omits default ruleset and never-rotated, and aligns multiline notes.
 	a3, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a3.Run([]string{"create", "site", "mybank.example.com", "-r", "bank", "-n", "checking"}); err != nil {
+	if err := a3.Run([]string{"create", "site", "mybank.example.com", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
 		t.Fatalf("create site failed: %v", err)
+	}
+	aGetSite, outGetSite, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aGetSite.Run([]string{"get", "site", "mybank.example.com"}); err != nil {
+		t.Fatalf("get site failed: %v", err)
+	}
+	siteOut := outGetSite.String()
+	if strings.Contains(siteOut, "Last rotated") ||
+		!strings.Contains(siteOut, "Note            line one\n                line two") ||
+		!strings.Contains(siteOut, "Recovery codes  AAA-111\n                BBB-222") {
+		t.Fatalf("unexpected aligned site info output:\n%s", siteOut)
 	}
 
 	a4, out4, _, _, _ := newTestApp(t, storeA, "master", now)

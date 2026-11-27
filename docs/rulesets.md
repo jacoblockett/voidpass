@@ -21,10 +21,9 @@ Use a preset name or any custom string with `-c` / `--charset`, `-a` / `--at-lea
 ## Constraint Rules
 
 - **Exact length (`-l`, `--length`):** Whole number `>= 1`.
-- **Same-character cap (`-s`, `--same-char-max`):** Max times any single character may appear (`0` = unlimited).
+- **Same-character max (`-s`, `--same-char-max <N>:<preset|chars>`):** Repeatable. Max times any single character from that set may appear (passing `-s <N>` applies to the full allowed charset).
 - **At least (`-a`, `--at-least <N>:<preset|chars>`):** Repeatable. Require at least `N` characters from a set.
-- **At most (`-x`, `--at-most <N>:<preset|chars>`):** Repeatable. Allow at most `N` characters from a set (`0` bans them).
-- **Ban (`-b`, `--ban <chars>`):** Shorthand for `--at-most 0:<chars>`.
+- **At most (`-x`, `--at-most <N>:<preset|chars>`):** Repeatable. Allow at most `N` characters from a set.
 
 VoidPass validates that constraints do not conflict before saving.
 
@@ -41,7 +40,7 @@ Legacy bank (16 chars, no quotes or angle brackets, max 2 repeats):
 vp create ruleset bank-legacy \
   -l 16 -c alnum-symbols \
   -a 1:upper -a 1:lower -a 1:numeric -a 1:symbols \
-  -b "\"'<>\\\`" -s 2
+  -x "0:\"'<>\\\`" -s 2:alnum-symbols
 ```
 
 Strong 24-character password:
@@ -55,5 +54,5 @@ vp create ruleset strong-24 \
 6-digit PIN (no digit repeated more than twice):
 
 ```bash
-vp create ruleset pin-6 -l 6 -c numeric -s 2
+vp create ruleset pin-6 -l 6 -c numeric -s 2:numeric
 ```

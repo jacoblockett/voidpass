@@ -70,15 +70,15 @@ func shuffleWithRNG[T any](rng *rngStream, s []T) {
 }
 
 type bucket struct {
-	runes  []rune
-	maxCap int
-	alcs   []int
-	amcs   []int
+	runes   []rune
+	charCap int
+	maxCap  int
+	alcs    []int
+	amcs    []int
 }
 
 type compiledProblem struct {
 	length     int
-	perRuneMax int
 	buckets    []bucket
 	alcReq     []int
 	amcLim     []int
@@ -132,40 +132,43 @@ func generateWithRNG(ruleset Ruleset, previousPasswords []string, rng *rngStream
 	return "", fmt.Errorf("failed to generate a string from the given constraints due to previous passwords")
 }
 
-// compileProblem normalizes constraints, removes banned runes, and compresses
-// runes sharing identical ALC/AMC membership into equivalence-class buckets.
+// compileProblem normalizes constraints, removes zero-capped runes, and compresses
+// runes sharing identical (ALC, AMC, charCap) signatures into equivalence-class buckets.
 func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 	if ruleset.Length < 1 {
 		return nil, fmt.Errorf("the length must be >= 1")
 	}
-	if ruleset.SameCharMax < 0 {
-		return nil, fmt.Errorf("same char max must be >= 0")
-	}
 
 	length := ruleset.Length
-	perRuneMax := length
-	if ruleset.SameCharMax > 0 && ruleset.SameCharMax < perRuneMax {
-		perRuneMax = ruleset.SameCharMax
-	}
 
-	// Collect banned runes from any AMC with Iterations <= 0.
-	banned := make(map[rune]bool)
+	// Collect excluded runes from any AMC or SCM with Iterations == 0.
+	excluded := make(map[rune]bool)
 	for _, amc := range ruleset.AtMostConstraints {
 		if amc.Iterations < 0 {
 			return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
 		}
 		if amc.Iterations == 0 {
 			for _, r := range amc.Charset {
-				banned[r] = true
+				excluded[r] = true
+			}
+		}
+	}
+	for _, scm := range ruleset.SameCharMaxConstraints {
+		if scm.Iterations < 0 {
+			return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
+		}
+		if scm.Iterations == 0 {
+			for _, r := range scm.Charset {
+				excluded[r] = true
 			}
 		}
 	}
 
-	// Deduplicate, filter banned runes, and sort allowed runes deterministically.
+	// Deduplicate, filter excluded runes, and sort allowed runes deterministically.
 	allowedSeen := make(map[rune]bool, len(ruleset.Charset))
 	activeRunes := make([]rune, 0, len(ruleset.Charset))
 	for _, r := range ruleset.Charset {
-		if banned[r] || allowedSeen[r] {
+		if excluded[r] || allowedSeen[r] {
 			continue
 		}
 		allowedSeen[r] = true
@@ -173,13 +176,37 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 	}
 	slices.Sort(activeRunes)
 
-	if len(activeRunes) == 0 || len(activeRunes)*perRuneMax < length {
+	if len(activeRunes) == 0 {
 		return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
 	}
 
 	runeIdx := make(map[rune]int, len(activeRunes))
 	for i, r := range activeRunes {
 		runeIdx[r] = i
+	}
+
+	// Compute per-rune repeat cap from all SameCharMaxConstraints.
+	runeCap := make([]int, len(activeRunes))
+	for i := range runeCap {
+		runeCap[i] = length
+	}
+	for _, scm := range ruleset.SameCharMaxConstraints {
+		if scm.Iterations <= 0 || scm.Iterations >= length {
+			continue
+		}
+		for _, r := range scm.Charset {
+			if idx, ok := runeIdx[r]; ok && scm.Iterations < runeCap[idx] {
+				runeCap[idx] = scm.Iterations
+			}
+		}
+	}
+
+	totalCap := 0
+	for _, c := range runeCap {
+		totalCap += c
+	}
+	if totalCap < length {
+		return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
 	}
 
 	// Build active ALC memberships.
@@ -193,7 +220,7 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 			return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
 		}
 		seen := make(map[rune]bool)
-		matched := 0
+		alcCap := 0
 		aIdx := len(alcReq)
 		for _, r := range alc.Charset {
 			if seen[r] {
@@ -202,10 +229,10 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 			seen[r] = true
 			if idx, ok := runeIdx[r]; ok {
 				runeALCs[idx] = append(runeALCs[idx], aIdx)
-				matched++
+				alcCap += runeCap[idx]
 			}
 		}
-		if matched == 0 || matched*perRuneMax < alc.Iterations {
+		if alcCap < alc.Iterations {
 			return nil, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
 		}
 		alcReq = append(alcReq, alc.Iterations)
@@ -239,7 +266,7 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 		amcLim = append(amcLim, amc.Iterations)
 	}
 
-	// Compress runes with identical (ALC, AMC) signatures into buckets.
+	// Compress runes with identical (ALC, AMC, charCap) signatures into buckets.
 	bucketBySig := make(map[string]int)
 	var buckets []bucket
 	var sb strings.Builder
@@ -254,21 +281,24 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 			sb.WriteString(strconv.Itoa(b))
 			sb.WriteByte(',')
 		}
+		sb.WriteByte('|')
+		sb.WriteString(strconv.Itoa(runeCap[i]))
 		sig := sb.String()
 		if bi, ok := bucketBySig[sig]; ok {
 			buckets[bi].runes = append(buckets[bi].runes, r)
 		} else {
 			bucketBySig[sig] = len(buckets)
 			buckets = append(buckets, bucket{
-				runes: []rune{r},
-				alcs:  runeALCs[i],
-				amcs:  runeAMCs[i],
+				runes:   []rune{r},
+				charCap: runeCap[i],
+				alcs:    runeALCs[i],
+				amcs:    runeAMCs[i],
 			})
 		}
 	}
 
 	for i := range buckets {
-		capVal := len(buckets[i].runes) * perRuneMax
+		capVal := len(buckets[i].runes) * buckets[i].charCap
 		if capVal > length {
 			capVal = length
 		}
@@ -297,7 +327,6 @@ func compileProblem(ruleset Ruleset) (*compiledProblem, error) {
 
 	return &compiledProblem{
 		length:     length,
-		perRuneMax: perRuneMax,
 		buckets:    buckets,
 		alcReq:     alcReq,
 		amcLim:     amcLim,
@@ -545,8 +574,9 @@ func (p *compiledProblem) materialize(counts []int, rng *rngStream) []rune {
 		if cnt == 0 {
 			continue
 		}
-		runes := p.buckets[bi].runes
-		if p.perRuneMax >= cnt {
+		b := p.buckets[bi]
+		runes := b.runes
+		if b.charCap >= cnt {
 			// Unconstrained repetition within this bucket: direct uniform sampling.
 			for range cnt {
 				out = append(out, runes[rng.intn(len(runes))])
@@ -557,7 +587,7 @@ func (p *compiledProblem) materialize(counts []int, rng *rngStream) []rune {
 		active := slices.Clone(runes)
 		rem := make([]int, len(active))
 		for i := range rem {
-			rem[i] = p.perRuneMax
+			rem[i] = b.charCap
 		}
 		for range cnt {
 			idx := rng.intn(len(active))

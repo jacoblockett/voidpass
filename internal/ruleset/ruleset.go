@@ -29,15 +29,15 @@ type IterationConstraint struct {
 
 // Ruleset defines a password generation constraint profile with an exact Length.
 type Ruleset struct {
-	Optional             bool                  `json:"optional"`
-	Length               int                   `json:"length"`
-	PasswordTTLIncrement int                   `json:"passwordTTLIncrement"`
-	PasswordTTLUnit      int                   `json:"passwordTTLUnit"` // 0 = day, 1 = month, 2 = year
-	Reuse                bool                  `json:"reuse"`
-	Charset              string                `json:"charset"`
-	SameCharMax          int                   `json:"sameCharMax"`
-	AtMostConstraints    []IterationConstraint `json:"atMostConstraints"`
-	AtLeastConstraints   []IterationConstraint `json:"atLeastConstraints"`
+	Optional               bool                  `json:"optional,omitempty"`
+	Length                 int                   `json:"length"`
+	PasswordTTLIncrement   int                   `json:"passwordTTLIncrement,omitempty"`
+	PasswordTTLUnit        int                   `json:"passwordTTLUnit,omitempty"` // 0 = day, 1 = month, 2 = year
+	Reuse                  bool                  `json:"reuse,omitempty"`
+	Charset                string                `json:"charset"`
+	SameCharMaxConstraints []IterationConstraint `json:"sameCharMaxConstraints,omitempty"`
+	AtMostConstraints      []IterationConstraint `json:"atMostConstraints,omitempty"`
+	AtLeastConstraints     []IterationConstraint `json:"atLeastConstraints,omitempty"`
 }
 
 // DefaultRuleset returns VoidPass's permanent built-in stateless default ruleset:
@@ -59,13 +59,13 @@ func DefaultRuleset() Ruleset {
 
 // ValidationReport reports pass/fail status for each constraint in a Ruleset.
 type ValidationReport struct {
-	IsValid            bool   `json:"isValid"`
-	Length             bool   `json:"length"`
-	SameCharMax        bool   `json:"sameCharMax"`
-	Charset            bool   `json:"charset"`
-	AtMostConstraints  []bool `json:"atMostConstraints"`
-	AtLeastConstraints []bool `json:"atLeastConstraints"`
-	PrevPasswords      bool   `json:"prevPasswords"`
+	IsValid                bool   `json:"isValid"`
+	Length                 bool   `json:"length"`
+	SameCharMaxConstraints []bool `json:"sameCharMaxConstraints"`
+	Charset                bool   `json:"charset"`
+	AtMostConstraints      []bool `json:"atMostConstraints"`
+	AtLeastConstraints     []bool `json:"atLeastConstraints"`
+	PrevPasswords          bool   `json:"prevPasswords"`
 }
 
 // ValidateRuleset checks structural validity of a Ruleset's fields.
@@ -74,16 +74,18 @@ func ValidateRuleset(ruleset Ruleset) error {
 		return fmt.Errorf("the length must be >= 1")
 	}
 
-	if ruleset.PasswordTTLIncrement < 1 {
-		return fmt.Errorf("the password TTL increment must be >= 1")
+	if ruleset.PasswordTTLIncrement < 0 {
+		return fmt.Errorf("the password TTL increment must be >= 0")
 	}
 
 	if ruleset.PasswordTTLUnit < 0 || ruleset.PasswordTTLUnit > 2 {
 		return fmt.Errorf("the password TTL unit must be 0 (day), 1 (month), or 2 (year)")
 	}
 
-	if ruleset.SameCharMax < 0 {
-		return fmt.Errorf("same char max must be >= 0")
+	for _, c := range ruleset.SameCharMaxConstraints {
+		if c.Iterations < 1 {
+			return fmt.Errorf("same-char max count must be >= 1")
+		}
 	}
 
 	if len(DedupeString(ruleset.Charset)) == 0 {
@@ -99,12 +101,12 @@ func ValidatePassword(password string, ruleset Ruleset, prevPasswords []string) 
 
 	// booleans -> true = passed, false = failed
 	vr := ValidationReport{
-		Length:             passwordLen == ruleset.Length,
-		SameCharMax:        !StringViolatesSameCharMaxConstraint(password, ruleset.SameCharMax),
-		Charset:            !StringViolatesAllowedCharacters(password, ruleset.Charset),
-		AtMostConstraints:  FindAtMostConstraintViolators(password, ruleset.AtMostConstraints),
-		AtLeastConstraints: FindAtLeastConstraintViolators(password, ruleset.AtLeastConstraints),
-		PrevPasswords:      !slices.Contains(prevPasswords, password),
+		Length:                 passwordLen == ruleset.Length,
+		SameCharMaxConstraints: FindSameCharMaxViolators(password, ruleset.SameCharMaxConstraints),
+		Charset:                !StringViolatesAllowedCharacters(password, ruleset.Charset),
+		AtMostConstraints:      FindAtMostConstraintViolators(password, ruleset.AtMostConstraints),
+		AtLeastConstraints:     FindAtLeastConstraintViolators(password, ruleset.AtLeastConstraints),
+		PrevPasswords:          !slices.Contains(prevPasswords, password),
 	}
 
 	if ruleset.Optional {
@@ -116,7 +118,7 @@ func ValidatePassword(password string, ruleset Ruleset, prevPasswords []string) 
 		return !v
 	}
 
-	if !vr.Length || !vr.SameCharMax || !vr.Charset || Any(vr.AtMostConstraints, cb) || Any(vr.AtLeastConstraints, cb) || !vr.PrevPasswords {
+	if !vr.Length || !vr.Charset || Any(vr.SameCharMaxConstraints, cb) || Any(vr.AtMostConstraints, cb) || Any(vr.AtLeastConstraints, cb) || !vr.PrevPasswords {
 		vr.IsValid = false
 		return vr, nil
 	}
@@ -125,20 +127,41 @@ func ValidatePassword(password string, ruleset Ruleset, prevPasswords []string) 
 	return vr, nil
 }
 
-func StringViolatesSameCharMaxConstraint(s string, scm int) bool {
-	if scm > 0 {
-		cm := make(map[rune]int)
-
-		for _, char := range s {
-			cm[char]++
-
-			if cm[char] > scm {
-				return true
-			}
-		}
+// FindSameCharMaxViolators checks each per-charset repeat-cap constraint.
+// Returns true for each constraint that passed, false if any character in that
+// constraint's charset appeared more than Iterations times.
+func FindSameCharMaxViolators(s string, pcs []IterationConstraint) []bool {
+	cm := make(map[rune]int)
+	for _, char := range s {
+		cm[char]++
 	}
 
-	return false
+	res := make([]bool, 0, len(pcs))
+	for _, pc := range pcs {
+		ok := true
+		if pc.Iterations > 0 {
+			seen := make(map[rune]bool)
+			for _, char := range pc.Charset {
+				if seen[char] {
+					continue
+				}
+				seen[char] = true
+				if cm[char] > pc.Iterations {
+					ok = false
+					break
+				}
+			}
+		} else if pc.Iterations == 0 {
+			for _, char := range pc.Charset {
+				if cm[char] > 0 {
+					ok = false
+					break
+				}
+			}
+		}
+		res = append(res, ok)
+	}
+	return res
 }
 
 func StringViolatesAllowedCharacters(s, ac string) bool {

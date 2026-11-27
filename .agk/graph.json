@@ -24,9 +24,10 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts,site_editor}.go (Charmbracelet huh v0.8.0 + Bubble Tea nav wrapper + lipgloss + spf13/pflag). Master password is NEVER accepted as a CLI argument (always masked huh prompt on TTY or piped stdin). Root syntax: vp \u003caddress\u003e [username|email] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -u/--username, -m/--email, -n/--note, -c/--recovery, -t/--totp, -i/--info, -p/--print, --store). Site-first account discovery via encrypted SiteTag matches username or email, prompts when needed, offers 'Don't use an account' consistently for both single and multiple stored accounts during password derivation, and uses MultiSelect on delete site when multiple accounts exist. Navigation: App tracks backDepth and toggles HuhPrompter.SetCanBack so Shift+Tab only shows/fires when a previous step or parent menu exists (never silently aborting on first prompt of direct CLI calls), with full step-by-step state machines across all commands and RulesetBuilder preserving edited state on back. RulesetBuilder leaves creation fields unprefilled. Interactive site editor (site_editor.go) is a custom huh-themed list with carousel wrap-around, unselectable divider/disabled Ruleset, del clearing, dim previews, and combined single-screen expiration prompt ('Remind me to rotate this password every (number):' + 'Unit:'). Output colors: red (exit 1) for true errors, yellow (exit 0) for NoticeError/warnings, neutral for pure info, no 'error:' prefix, sentence-cased.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts,site_editor,ruleset_editor}.go. Master password is NEVER accepted as a CLI argument. Site info (--info / get site) returns plain notice if unstored (no stateless info block), omits default ruleset and never-rotated, renames Rotated to Last rotated, keeps Expires countdown/overdue (no raw fallback), and auto-aligns all labels and multiline Note/Recovery values via writeAlignedKV. Ruleset info (get ruleset) uses aligned Name, Length, Charset (preset-recognized, no char count), Same-char max (omitted if unset), At least, At most (no Banned). list rulesets prints 'No custom rulesets stored.' if empty or plain names one per line. RulesetEditor (ruleset_editor.go) mirrors SiteEditor with unprefilled create state (Length, Charset, Constraints, divider, Save), carousel wrap-around, Del clearing, and structured constraint builder for ALC/AMC/SCM. MultiSelect deletes multiple accounts on delete site; backDepth + SetCanBack keep Shift+Tab active only when a prior step exists.",
       "keywords": [
         "account",
+        "aligned-output",
         "cli",
         "clipboard",
         "colors",
@@ -37,7 +38,9 @@
         "huh",
         "info",
         "interactive",
+        "multi-select",
         "no-em-dash",
+        "ruleset-editor",
         "seed-change",
         "shift-tab",
         "site-editor",
@@ -53,7 +56,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T05:51:08Z"
+      "updated_at": "2026-11-27T07:09:47Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -89,6 +92,20 @@
         "docs/rulesets.md"
       ],
       "updated_at": "2026-11-26T19:35:53Z"
+    },
+    "future-fuzzy-site-search": {
+      "id": "future-fuzzy-site-search",
+      "title": "Future Idea: Fuzzy Domain-Family Site Search (-f/--fuzzy)",
+      "body": "Shelved QoL idea to revisit carefully later: -f/--fuzzy flag for finding related site variants (e.g., abc.com, admin.abc.com, abc.com/login, possibly abc.org) from a single query. Proposed mechanism: parse normalized address into (subdomain, primaryDomain, publicSuffix/TLD via golang.org/x/net/publicsuffix, path), store encrypted one-way DomainTag = HMAC(K_lookup, 'voidpass:domain:' + primaryDomain)[:16] inside the envelope alongside relative parts (Subdomain, TLD, Path) without storing primaryDomain. Open privacy concern to resolve before implementing: storing Subdomain/TLD/Path inside the encrypted envelope still keeps list sites impossible, but weakens the Void mantra slightly if master password + store are both compromised (unique subdomains could hint at a site).",
+      "keywords": [
+        "future",
+        "fuzzy",
+        "privacy",
+        "publicsuffix",
+        "roadmap",
+        "sitetag"
+      ],
+      "updated_at": "2026-11-27T07:09:47Z"
     },
     "git-workflow": {
       "id": "git-workflow",
@@ -216,15 +233,16 @@
     "ruleset-engine": {
       "id": "ruleset-engine",
       "title": "Deterministic Rule-Based Generation Engine",
-      "body": "Implemented in internal/ruleset (ruleset.go, generate.go). Constraints per ruleset: exact Length (\u003e=1, CLI -l/--length), Charset (clean presets PresetAlnumSymbols/Alnum/Alpha/Upper/Lower/Numeric/Symbols or custom string), SameCharMax (0=unlimited), repeatable AtLeast (N:class|chars, N\u003e=1), repeatable AtMost (N:class|chars, N\u003e=0; 0 bans chars, shorthand --ban). Solver compresses active runes by (ALC, AMC) membership signature into equivalence-class buckets, solves bucket counts via fast constraint-guided weighted sampling with exact [lo,hi] suffix-propagating bucket DFS fallback, materializes concrete runes via O(L) swap-remove without map lookups, and Fisher-Yates shuffles using a SHA-256 CTR CSPRNG (Generate for random, GenerateDeterministic(ruleset, seed, prev) for VoidPass stateless derivation).",
+      "body": "Implemented in internal/ruleset (ruleset.go, parse.go, generate.go). Rulesets have exact Length (\u003e=1, CLI -l/--length), Charset (allowed whitelist: clean presets PresetAlnumSymbols/Alnum/Alpha/Upper/Lower/Numeric/Symbols or custom string; PresetName/DisplayCharset recognize built-in presets by deduplicating and sorting runes), and three uniform repeatable constraint types: SameCharMaxConstraints (SCM, -s/--same-char-max N:set or N for full charset, N\u003e=1), AtLeastConstraints (ALC, -a/--at-least N:set, N\u003e=1), and AtMostConstraints (AMC, -x/--at-most N:set, N\u003e=0). No separate --ban flag. Solver computes per-rune repeat cap across matching SCM constraints, compresses active runes by (ALC, AMC, charCap) equivalence-class buckets, solves bucket counts via fast weighted sampling with exact [lo,hi] suffix-propagating bucket DFS fallback, materializes concrete runes via O(L) swap-remove, and Fisher-Yates shuffles with SHA-256 CTR CSPRNG.",
       "keywords": [
         "at-least",
         "at-most",
-        "ban",
         "charset",
         "constraints",
         "deterministic",
         "generator",
+        "per-charset-scm",
+        "preset-recognition",
         "presets",
         "ruleset",
         "same-char-max"
@@ -232,7 +250,7 @@
       "refs": [
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T19:35:54Z"
+      "updated_at": "2026-11-27T07:09:47Z"
     },
     "site-data-management": {
       "id": "site-data-management",
@@ -307,6 +325,16 @@
     },
     {
       "from": "cli-architecture",
+      "rel": "uses",
+      "to": "address-normalization"
+    },
+    {
+      "from": "future-fuzzy-site-search",
+      "rel": "depends_on",
+      "to": "storage-obfuscation"
+    },
+    {
+      "from": "future-fuzzy-site-search",
       "rel": "uses",
       "to": "address-normalization"
     },

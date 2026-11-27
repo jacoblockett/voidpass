@@ -363,8 +363,7 @@ func (a *App) cmdDerive(args []string) error {
 
 	if showInfo {
 		if !siteExists {
-			fmt.Fprintf(a.Stdout, "Site: %s\nState: stateless (no local recipe stored)\nRuleset: default\n", label)
-			return nil
+			return noticef("no site info stored for %s", label)
 		}
 		a.renderSiteInfo(normAddr, accountSeed, siteRow, payload)
 		return nil
@@ -494,50 +493,51 @@ func (a *App) deliverSecret(kind, label, value, suffix string, printOut bool) er
 
 func (a *App) renderSiteInfo(normAddr, accountSeed string, row *store.Row, payload crypto.EnvelopePayload) {
 	label := normalize.DisplayLabel(normAddr, accountSeed)
-	rsLabel := "default"
-	if row.Ruleset != "" {
-		rsLabel = row.Ruleset
+	rows := []kvRow{
+		{Label: "Site", Lines: []string{label}},
 	}
-	fmt.Fprintf(a.Stdout, "Site: %s\n", label)
-	fmt.Fprintf(a.Stdout, "Ruleset: %s\n", rsLabel)
+	if row.Ruleset != "" {
+		rows = append(rows, kvRow{Label: "Ruleset", Lines: []string{row.Ruleset}})
+	}
 	if payload.SavedPassword != "" {
-		fmt.Fprintf(a.Stdout, "Password: saved on disk (rotate to switch to derived)\n")
+		rows = append(rows, kvRow{Label: "Password", Lines: []string{"saved"}})
 	}
 	rotatedAt := time.Unix(row.RotatedAt, 0).UTC()
 	if payload.Rotated {
-		fmt.Fprintf(a.Stdout, "Rotated: %s\n", rotatedAt.Format(time.RFC3339))
-	} else {
-		fmt.Fprintf(a.Stdout, "Rotated: never (stateless derivation)\n")
+		rows = append(rows, kvRow{Label: "Last rotated", Lines: []string{rotatedAt.Format(time.RFC3339)}})
 	}
 	if payload.Expires != "" {
 		if sp, err := duration.Parse(payload.Expires); err == nil {
 			expAt := sp.Add(rotatedAt)
 			now := a.now().UTC()
 			if now.After(expAt) {
-				fmt.Fprintf(a.Stdout, "Expires: every %s (EXPIRED %s ago)\n", sp.LongString(), duration.FormatAge(now.Sub(expAt)))
+				rows = append(rows, kvRow{
+					Label: "Expires",
+					Lines: []string{fmt.Sprintf("every %s (expired %s ago)", sp.LongString(), duration.FormatAge(now.Sub(expAt)))},
+				})
 			} else {
-				fmt.Fprintf(a.Stdout, "Expires: every %s (in %s)\n", sp.LongString(), duration.FormatAge(expAt.Sub(now)))
+				rows = append(rows, kvRow{
+					Label: "Expires",
+					Lines: []string{fmt.Sprintf("every %s (in %s)", sp.LongString(), duration.FormatAge(expAt.Sub(now)))},
+				})
 			}
-		} else {
-			fmt.Fprintf(a.Stdout, "Expires: %s\n", payload.Expires)
 		}
 	}
 	if payload.Username != "" {
-		fmt.Fprintf(a.Stdout, "Username: %s\n", payload.Username)
+		rows = append(rows, kvRow{Label: "Username", Lines: []string{payload.Username}})
 	}
 	if payload.Email != "" {
-		fmt.Fprintf(a.Stdout, "Email: %s\n", payload.Email)
+		rows = append(rows, kvRow{Label: "Email", Lines: []string{payload.Email}})
 	}
 	if payload.Note != "" {
-		fmt.Fprintf(a.Stdout, "Note:\n%s\n", payload.Note)
+		noteLines := strings.Split(strings.ReplaceAll(payload.Note, "\r\n", "\n"), "\n")
+		rows = append(rows, kvRow{Label: "Note", Lines: noteLines})
 	}
 	if len(payload.RecoveryCodes) > 0 {
-		fmt.Fprintf(a.Stdout, "Recovery codes:\n")
-		for _, c := range payload.RecoveryCodes {
-			fmt.Fprintf(a.Stdout, "  - %s\n", c)
-		}
+		rows = append(rows, kvRow{Label: "Recovery codes", Lines: payload.RecoveryCodes})
 	}
 	if payload.TOTP != "" {
-		fmt.Fprintf(a.Stdout, "TOTP: configured\n")
+		rows = append(rows, kvRow{Label: "TOTP", Lines: []string{"configured"}})
 	}
+	writeAlignedKV(a.Stdout, rows)
 }

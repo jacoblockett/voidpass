@@ -38,6 +38,15 @@ func amc(n int, cs string) IterationConstraint {
 	return IterationConstraint{Type: "AMC", Iterations: n, Charset: cs}
 }
 
+func scm(n int, cs string) IterationConstraint {
+	return IterationConstraint{Type: "SCM", Iterations: n, Charset: cs}
+}
+
+func withSCM(r Ruleset, n int) Ruleset {
+	r.SameCharMaxConstraints = append(r.SameCharMaxConstraints, scm(n, r.Charset))
+	return r
+}
+
 func baseRule(length int, cs string) Ruleset {
 	return Ruleset{
 		Length:               length,
@@ -68,16 +77,16 @@ func Test100UniqueRulesets(t *testing.T) {
 		{name: "010_exact_64_urlsafe", rule: baseRule(64, csURLSafe)},
 
 		// 11-20: SameCharMax (SCM) combinations
-		{name: "011_scm1_len4_digits", rule: func() Ruleset { r := baseRule(4, csDigits); r.SameCharMax = 1; return r }()},
-		{name: "012_scm1_len10_all_digits", rule: func() Ruleset { r := baseRule(10, csDigits); r.SameCharMax = 1; return r }()},
-		{name: "013_scm1_len16_hex_upper", rule: func() Ruleset { r := baseRule(16, csHexUpper); r.SameCharMax = 1; return r }()},
-		{name: "014_scm1_len26_all_upper", rule: func() Ruleset { r := baseRule(26, csUpper); r.SameCharMax = 1; return r }()},
-		{name: "015_scm1_len32_base32", rule: func() Ruleset { r := baseRule(32, csBase32); r.SameCharMax = 1; return r }()},
-		{name: "016_scm1_len52_all_alpha", rule: func() Ruleset { r := baseRule(52, csAlpha); r.SameCharMax = 1; return r }()},
-		{name: "017_scm2_len4_binary", rule: func() Ruleset { r := baseRule(4, csBinary); r.SameCharMax = 2; return r }()},
-		{name: "018_scm2_len16_octal", rule: func() Ruleset { r := baseRule(16, csOctal); r.SameCharMax = 2; return r }()},
-		{name: "019_scm3_len24_digits", rule: func() Ruleset { r := baseRule(24, csDigits); r.SameCharMax = 3; return r }()},
-		{name: "020_scm2_len18_alnum", rule: func() Ruleset { r := baseRule(18, csAlnum); r.SameCharMax = 2; return r }()},
+		{name: "011_scm1_len4_digits", rule: withSCM(baseRule(4, csDigits), 1)},
+		{name: "012_scm1_len10_all_digits", rule: withSCM(baseRule(10, csDigits), 1)},
+		{name: "013_scm1_len16_hex_upper", rule: withSCM(baseRule(16, csHexUpper), 1)},
+		{name: "014_scm1_len26_all_upper", rule: withSCM(baseRule(26, csUpper), 1)},
+		{name: "015_scm1_len32_base32", rule: withSCM(baseRule(32, csBase32), 1)},
+		{name: "016_scm1_len52_all_alpha", rule: withSCM(baseRule(52, csAlpha), 1)},
+		{name: "017_scm2_len4_binary", rule: withSCM(baseRule(4, csBinary), 2)},
+		{name: "018_scm2_len16_octal", rule: withSCM(baseRule(16, csOctal), 2)},
+		{name: "019_scm3_len24_digits", rule: withSCM(baseRule(24, csDigits), 3)},
+		{name: "020_scm2_len18_alnum", rule: withSCM(baseRule(18, csAlnum), 2)},
 
 		// 21-30: Single AtLeastConstraint (ALC)
 		{name: "021_alc_1_upper_len12", rule: func() Ruleset { r := baseRule(12, csAlnum); r.AtLeastConstraints = []IterationConstraint{alc(1, csUpper)}; return r }()},
@@ -165,14 +174,12 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "045_overlap_with_scm1_exact_len3", rule: func() Ruleset {
-			r := baseRule(3, "abcdef")
-			r.SameCharMax = 1
+			r := withSCM(baseRule(3, "abcdef"), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "abcd"), alc(2, "bcde"), alc(2, "cdef")}
 			return r
 		}()},
 		{name: "046_overlap_with_scm2_len6", rule: func() Ruleset {
-			r := baseRule(6, "0123456789ab")
-			r.SameCharMax = 2
+			r := withSCM(baseRule(6, "0123456789ab"), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(3, "012345"), alc(3, "345678")}
 			return r
 		}()},
@@ -192,8 +199,7 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "050_overlap_chain_4_alcs_len5", rule: func() Ruleset {
-			r := baseRule(5, "abcdefgh")
-			r.SameCharMax = 1
+			r := withSCM(baseRule(5, "abcdefgh"), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "abc"), alc(2, "bcd"), alc(2, "cde"), alc(2, "def")}
 			return r
 		}()},
@@ -229,8 +235,7 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "056_amc_with_scm1_unsorted_alc_len4", rule: func() Ruleset {
-			r := baseRule(4, "abcdef01")
-			r.SameCharMax = 1
+			r := withSCM(baseRule(4, "abcdef01"), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(4, "abcdef01")}
 			r.AtMostConstraints = []IterationConstraint{amc(1, "01")}
 			return r
@@ -262,9 +267,9 @@ func Test100UniqueRulesets(t *testing.T) {
 		// 61-70: Tight-fit & boundary-length rulesets
 		{name: "061_single_char_charset_len1", rule: baseRule(1, "X")},
 		{name: "062_single_char_charset_len8", rule: baseRule(8, "Z")},
-		{name: "063_full_permutation_5chars", rule: func() Ruleset { r := baseRule(5, "abcde"); r.SameCharMax = 1; return r }()},
-		{name: "064_exact_2x_each_4chars", rule: func() Ruleset { r := baseRule(8, "abcd"); r.SameCharMax = 2; return r }()},
-		{name: "065_exact_3x_each_3chars", rule: func() Ruleset { r := baseRule(9, "xyz"); r.SameCharMax = 3; return r }()},
+		{name: "063_full_permutation_5chars", rule: withSCM(baseRule(5, "abcde"), 1)},
+		{name: "064_exact_2x_each_4chars", rule: withSCM(baseRule(8, "abcd"), 2)},
+		{name: "065_exact_3x_each_3chars", rule: withSCM(baseRule(9, "xyz"), 3)},
 		{name: "066_exact_len5_with_4_alcs_slack1", rule: func() Ruleset {
 			r := baseRule(5, csAlnum)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csUpper), alc(2, csDigits)}
@@ -276,15 +281,13 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "068_scm1_exact_len_with_2_alcs", rule: func() Ruleset {
-			r := baseRule(6, "ABC123")
-			r.SameCharMax = 1
+			r := withSCM(baseRule(6, "ABC123"), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(3, "ABC"), alc(3, "123")}
 			return r
 		}()},
 		{name: "069_len100_alnum", rule: baseRule(100, csAlnum)},
 		{name: "070_len28_4class_scm2", rule: func() Ruleset {
-			r := baseRule(28, csAlnum+csSafeSymbols)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(28, csAlnum+csSafeSymbols), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(1, csUpper), alc(1, csLower), alc(1, csDigits), alc(1, csSafeSymbols)}
 			return r
 		}()},
@@ -292,7 +295,7 @@ func Test100UniqueRulesets(t *testing.T) {
 		// 71-80: previousPasswords reuse avoidance
 		{name: "071_prev_avoid_1_of_4_digits", rule: baseRule(4, csDigits), prev: []string{"0000", "1111", "1234", "9999"}},
 		{name: "072_prev_avoid_binary_len6", rule: baseRule(6, csBinary), prev: []string{"000000", "111111", "010101"}},
-		{name: "073_prev_avoid_scm1_len4_abcd", rule: func() Ruleset { r := baseRule(4, "abcd"); r.SameCharMax = 1; return r }(), prev: []string{"abcd", "dcba"}},
+		{name: "073_prev_avoid_scm1_len4_abcd", rule: withSCM(baseRule(4, "abcd"), 1), prev: []string{"abcd", "dcba"}},
 		{name: "074_prev_avoid_alc_len8", rule: func() Ruleset {
 			r := baseRule(8, csAlnum)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csUpper), alc(2, csDigits)}
@@ -301,7 +304,7 @@ func Test100UniqueRulesets(t *testing.T) {
 		{name: "075_prev_avoid_voidpass_default", rule: DefaultRuleset(), prev: []string{"Aa1!Bb2@Cc3#"}},
 		{name: "076_prev_avoid_hex_len16", rule: baseRule(16, csHexLower), prev: []string{"0123456789abcdef", "fedcba9876543210"}},
 		{name: "077_prev_avoid_base58_len12", rule: baseRule(12, csBase58), prev: []string{"123456789ABC"}},
-		{name: "078_prev_avoid_pin6_scm2", rule: func() Ruleset { r := baseRule(6, csDigits); r.SameCharMax = 2; return r }(), prev: []string{"112233", "445566"}},
+		{name: "078_prev_avoid_pin6_scm2", rule: withSCM(baseRule(6, csDigits), 2), prev: []string{"112233", "445566"}},
 		{name: "079_prev_avoid_overlap_alc_len5", rule: func() Ruleset {
 			r := baseRule(5, "abcdefgh")
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "abcd"), alc(2, "cdef")}
@@ -311,14 +314,12 @@ func Test100UniqueRulesets(t *testing.T) {
 
 		// 81-90: Real-world site policy profiles
 		{name: "081_legacy_bank_16_safe_scm2", rule: func() Ruleset {
-			r := baseRule(16, csAlnum+csSafeSymbols)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(16, csAlnum+csSafeSymbols), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(1, csUpper), alc(1, csLower), alc(1, csDigits), alc(1, csSafeSymbols)}
 			return r
 		}()},
 		{name: "082_corp_ad_14_3class_scm2", rule: func() Ruleset {
-			r := baseRule(14, csAlnum)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(14, csAlnum), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csUpper), alc(2, csLower), alc(2, csDigits)}
 			return r
 		}()},
@@ -328,57 +329,46 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "084_wifi_wpa_24_readable", rule: func() Ruleset {
-			r := baseRule(24, csReadable)
-			r.SameCharMax = 3
+			r := withSCM(baseRule(24, csReadable), 3)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "23456789")}
 			return r
 		}()},
-		{name: "085_pin_6_scm2", rule: func() Ruleset { r := baseRule(6, csDigits); r.SameCharMax = 2; return r }()},
+		{name: "085_pin_6_scm2", rule: withSCM(baseRule(6, csDigits), 2)},
 		{name: "086_pin_8_scm2_alc_nonzero", rule: func() Ruleset {
-			r := baseRule(8, csDigits)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(8, csDigits), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "123456789")}
 			return r
 		}()},
-		{name: "087_base58_22_token_scm2", rule: func() Ruleset {
-			r := baseRule(22, csBase58)
-			r.SameCharMax = 2
-			return r
-		}()},
+		{name: "087_base58_22_token_scm2", rule: withSCM(baseRule(22, csBase58), 2)},
 		{name: "088_urlsafe_32_with_dash_underscore", rule: func() Ruleset {
 			r := baseRule(32, csURLSafe)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "-_"), alc(2, csDigits)}
 			return r
 		}()},
 		{name: "089_strong_24_4class_scm3", rule: func() Ruleset {
-			r := baseRule(24, csAlnumSymbols)
-			r.SameCharMax = 3
+			r := withSCM(baseRule(24, csAlnumSymbols), 3)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csUpper), alc(2, csLower), alc(2, csDigits), alc(2, csSymbols)}
 			return r
 		}()},
 		{name: "090_legacy_8_char_strict_4class", rule: func() Ruleset {
-			r := baseRule(8, csAlnum+"!@#$%")
-			r.SameCharMax = 2
+			r := withSCM(baseRule(8, csAlnum+"!@#$%"), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(1, csUpper), alc(1, csLower), alc(1, csDigits), alc(1, "!@#$%")}
 			return r
 		}()},
 
 		// 91-100: Unicode, symbols-only, Optional, multi-constraint stress combos
 		{name: "091_unicode_greek_12_scm1", rule: func() Ruleset {
-			r := baseRule(12, csGreek)
-			r.SameCharMax = 1
+			r := withSCM(baseRule(12, csGreek), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "αβγδε")}
 			return r
 		}()},
 		{name: "092_unicode_accented_10_scm2", rule: func() Ruleset {
-			r := baseRule(10, csAccented+csDigits)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(10, csAccented+csDigits), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "áéíóú"), alc(2, csDigits)}
 			return r
 		}()},
 		{name: "093_symbols_only_16_scm2", rule: func() Ruleset {
-			r := baseRule(16, csSymbols)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(16, csSymbols), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "!@#$%"), alc(2, "()[]{}")}
 			return r
 		}()},
@@ -400,8 +390,7 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "096_four_alcs_scm1_exact_len8", rule: func() Ruleset {
-			r := baseRule(8, "ABCDabcd0123!@#$")
-			r.SameCharMax = 1
+			r := withSCM(baseRule(8, "ABCDabcd0123!@#$"), 1)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, "ABCD"), alc(2, "abcd"), alc(2, "0123"), alc(2, "!@#$")}
 			return r
 		}()},
@@ -412,22 +401,19 @@ func Test100UniqueRulesets(t *testing.T) {
 			return r
 		}()},
 		{name: "098_octal_12_scm2_alc_high_low", rule: func() Ruleset {
-			r := baseRule(12, csOctal)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(12, csOctal), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(3, "0123"), alc(3, "4567")}
 			return r
 		}()},
 		{name: "099_base36_18_3alcs_scm2", rule: func() Ruleset {
-			r := baseRule(18, csLower+csDigits)
-			r.SameCharMax = 2
+			r := withSCM(baseRule(18, csLower+csDigits), 2)
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csVowels), alc(2, csConsonants), alc(3, csDigits)}
 			return r
 		}()},
 		{name: "100_len48_scm2_4class_ttl_yearly", rule: func() Ruleset {
-			r := baseRule(48, csAlnumSymbols)
+			r := withSCM(baseRule(48, csAlnumSymbols), 2)
 			r.PasswordTTLIncrement = 1
 			r.PasswordTTLUnit = 2
-			r.SameCharMax = 2
 			r.AtLeastConstraints = []IterationConstraint{alc(2, csUpper), alc(2, csLower), alc(2, csDigits), alc(2, csSymbols)}
 			return r
 		}()},
@@ -469,8 +455,13 @@ func Test100UniqueRulesets(t *testing.T) {
 				t.Fatalf("ValidatePassword error: %v", err)
 			}
 
-			if !report.IsValid || !report.Length || !report.SameCharMax || !report.Charset || !report.PrevPasswords {
+			if !report.IsValid || !report.Length || !report.Charset || !report.PrevPasswords {
 				t.Fatalf("generated password %q failed validation report: %+v", pw, report)
+			}
+			for i, ok := range report.SameCharMaxConstraints {
+				if !ok {
+					t.Fatalf("generated password %q violated SameCharMaxConstraints[%d]", pw, i)
+				}
 			}
 			for i, ok := range report.AtMostConstraints {
 				if !ok {
@@ -527,8 +518,7 @@ func TestBugFixRegressions(t *testing.T) {
 
 	t.Run("bug2_unsorted_alc_charset_does_not_corrupt_backtracking", func(t *testing.T) {
 		// Original Imcrypt failed here because slices.Sort(cur) mutated cur in place.
-		r := baseRule(4, "abcdef01")
-		r.SameCharMax = 1
+		r := withSCM(baseRule(4, "abcdef01"), 1)
 		r.AtLeastConstraints = []IterationConstraint{alc(4, "abcdef01")}
 		r.AtMostConstraints = []IterationConstraint{amc(1, "01")}
 		for range 20 {
@@ -591,7 +581,7 @@ func TestBugFixRegressions(t *testing.T) {
 				return r
 			}(),
 			// Length exceeds len(Charset) * SameCharMax
-			func() Ruleset { r := baseRule(5, "abc"); r.SameCharMax = 1; return r }(),
+			withSCM(baseRule(5, "abc"), 1),
 			// All characters banned by AMC=0
 			func() Ruleset { r := baseRule(4, "abc"); r.AtMostConstraints = []IterationConstraint{amc(0, "abc")}; return r }(),
 			// ALC charset completely disjoint from allowed Charset
@@ -608,8 +598,7 @@ func TestBugFixRegressions(t *testing.T) {
 
 func TestHighScaleAndDeterminism(t *testing.T) {
 	t.Run("heavy_combinatorial_64char_completes_instantly", func(t *testing.T) {
-		r := baseRule(64, csAlnumSymbols)
-		r.SameCharMax = 3
+		r := withSCM(baseRule(64, csAlnumSymbols), 3)
 		r.AtLeastConstraints = []IterationConstraint{
 			alc(20, csUpper), alc(20, csLower), alc(10, csDigits), alc(10, csSymbols),
 		}
@@ -630,8 +619,7 @@ func TestHighScaleAndDeterminism(t *testing.T) {
 
 	t.Run("tight_overlapping_puzzle_forces_exact_dfs_and_passes", func(t *testing.T) {
 		// Exact solution requires picking the overlap 'cd' + tight AMC ceilings.
-		r := baseRule(4, "abcdefgh")
-		r.SameCharMax = 1
+		r := withSCM(baseRule(4, "abcdefgh"), 1)
 		r.AtLeastConstraints = []IterationConstraint{
 			alc(2, "abcd"), alc(2, "cdef"), alc(2, "cdgh"),
 		}
@@ -653,12 +641,45 @@ func TestHighScaleAndDeterminism(t *testing.T) {
 	t.Run("impossible_overlapping_alc_amc_puzzle_rejected_quickly", func(t *testing.T) {
 		// Requires >=2 from 'ab' and >=2 from 'bc', length 3, SCM=1 -> needs 'b' plus 'a' and 'c',
 		// which conflicts with AMC(0, 'b').
-		r := baseRule(3, "abcd")
-		r.SameCharMax = 1
+		r := withSCM(baseRule(3, "abcd"), 1)
 		r.AtLeastConstraints = []IterationConstraint{alc(2, "ab"), alc(2, "bc")}
 		r.AtMostConstraints = []IterationConstraint{amc(0, "b")}
 		if pw, err := Generate(r, nil); err == nil {
 			t.Fatalf("expected conflict error, got %q", pw)
+		}
+	})
+
+	t.Run("per_charset_scm_allows_distinct_caps_and_preset_recognition", func(t *testing.T) {
+		// Symbols capped at 1 repeat each, digits capped at 2 repeats each, letters uncapped.
+		r := baseRule(16, csAlnumSymbols)
+		r.SameCharMaxConstraints = []IterationConstraint{
+			scm(1, csSymbols),
+			scm(2, csDigits),
+		}
+		r.AtLeastConstraints = []IterationConstraint{
+			alc(4, csSymbols),
+			alc(4, csDigits),
+		}
+		for range 30 {
+			pw, err := Generate(r, nil)
+			if err != nil {
+				t.Fatalf("Generate failed: %v", err)
+			}
+			rep, _ := ValidatePassword(pw, r, nil)
+			if !rep.IsValid {
+				t.Fatalf("invalid password %q: %+v", pw, rep)
+			}
+		}
+
+		// Preset recognition via sorted runes (order-independent and deduped).
+		if name, ok := PresetName("987654321000"); !ok || name != "Numeric" {
+			t.Fatalf("expected Numeric preset match, got %q (%v)", name, ok)
+		}
+		if name, ok := PresetName("zyxwvutsrqponmlkjihgfedcba"); !ok || name != "Lowercase" {
+			t.Fatalf("expected Lowercase preset match, got %q (%v)", name, ok)
+		}
+		if got := DisplayCharset("!@#"); got != "!@#" {
+			t.Fatalf("expected custom charset literal '!@#', got %q", got)
 		}
 	})
 

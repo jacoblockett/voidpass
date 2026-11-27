@@ -62,7 +62,7 @@ vp example.com admin --expires 90d
 Create a custom ruleset and bind it to a site (applied automatically on future lookups):
 
 ```bash
-vp create ruleset bank -l 16 -c alnum-symbols -a 1:upper -a 1:numeric -b '"\<>' -s 2
+vp create ruleset bank -l 16 -c alnum-symbols -a 1:upper -a 1:numeric -s 2:alnum-symbols
 vp create site bank.example.com -r bank -u jsmith -m j@example.com
 ```
 

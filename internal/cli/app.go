@@ -474,7 +474,7 @@ Root Flags:
       --store <path>        Override store path (default ~/.voidpass/store)
 
 Ruleset Commands:
-  vp create ruleset <name> [-l N] [-c preset|chars] [-s N] [-a N:set]... [-x N:set]... [-b chars]
+  vp create ruleset <name> [-l N] [-c preset|chars] [-s N:set]... [-a N:set]... [-x N:set]...
   vp get ruleset <name>
   vp list rulesets          (alias: ls)
   vp update ruleset <name> [constraint flags...] [--force]

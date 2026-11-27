@@ -135,3 +135,22 @@ func TestExpirationCombinedPromptScreen(t *testing.T) {
 		t.Fatalf("expected blank Enter to submit immediately, numStr=%q done=%v wentBack=%v exited=%v", numStr, m2.done, m2.wentBack, m2.exited)
 	}
 }
+
+func TestRulesetMenuUnprefilledAndWrapAround(t *testing.T) {
+	items := buildRulesetTopItems(0, "", nil)
+	if items[0].hint != "" || items[1].hint != "" || items[2].hint != "" {
+		t.Fatalf("expected unprefilled empty hints on new ruleset, got %+v", items)
+	}
+	m := newRulesetMenuModel("Configure ruleset:", items, "", false, "")
+	if m.items[m.cursor].key != "length" {
+		t.Fatalf("expected cursor on length, got %q", m.items[m.cursor].key)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if m.items[m.cursor].key != "save" {
+		t.Fatalf("expected Up from length to wrap to save, got %q", m.items[m.cursor].key)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.items[m.cursor].key != "length" {
+		t.Fatalf("expected Down from save to wrap to length, got %q", m.items[m.cursor].key)
+	}
+}
