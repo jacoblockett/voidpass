@@ -212,7 +212,7 @@
     "release-pipeline": {
       "id": "release-pipeline",
       "title": "Manual Local Release Pipeline",
-      "body": "Version string lives in internal/cli.Version (default dev, FormatVersion returns 'VoidPass vX.Y.Z' or 'VoidPass dev', exposed via vp -v, vp --version, vp version). No CI/GitHub Actions workflows in repo. Local release script scripts/release.go (//go:build ignore) runs go test ./..., cross-compiles stripped CGO_ENABLED=0 bare binaries for 6 targets (windows/darwin/linux x amd64/arm64) with -trimpath -ldflags '-s -w -X github.com/jacoblockett/voidpass/internal/cli.Version=\u003cver\u003e' into dist/v\u003cver\u003e/, writes dist/v\u003cver\u003e/checksums.txt (SHA-256), and prints the gh release create command to publish manually via GitHub CLI.",
+      "body": "Version string lives in internal/cli.Version (default dev, FormatVersion returns 'VoidPass vX.Y.Z' or 'VoidPass dev', exposed via vp -v, vp --version, vp version). No CI/GitHub Actions workflows in repo. Local release script scripts/release.go (//go:build ignore) runs go test ./..., cross-compiles stripped CGO_ENABLED=0 bare binaries for 6 targets named \u003cos\u003e-\u003carch\u003e[.exe] (windows/darwin/linux x amd64/arm64, no prefix) with -trimpath -ldflags '-s -w -X github.com/jacoblockett/voidpass/internal/cli.Version=\u003cver\u003e' into dist/v\u003cver\u003e/, writes dist/v\u003cver\u003e/checksums.txt (SHA-256), and prints the gh release create command to publish manually via GitHub CLI.",
       "keywords": [
         "binaries",
         "checksums",
@@ -227,7 +227,7 @@
         "internal/cli/app.go",
         "scripts/release.go"
       ],
-      "updated_at": "2026-11-27T22:40:12Z"
+      "updated_at": "2026-11-27T22:58:16Z"
     },
     "rotation-and-expiry": {
       "id": "rotation-and-expiry",

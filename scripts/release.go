@@ -71,7 +71,7 @@ func main() {
 	var assetPaths []string
 
 	for _, t := range targets {
-		name := fmt.Sprintf("vp-%s-%s%s", t.goos, t.goarch, t.ext)
+		name := fmt.Sprintf("%s-%s%s", t.goos, t.goarch, t.ext)
 		outPath := filepath.Join(outDir, name)
 		fmt.Printf("Building %s...\n", name)
 
