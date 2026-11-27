@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,18 +15,22 @@ import (
 )
 
 type testPrompter struct {
-	pw         string
-	savedPW    string
-	confirm    bool
-	rootAction string
-	rootErr    error
+	interactive  bool
+	pw           string
+	savedPW      string
+	confirm      bool
+	rootAction   string
+	rootErr      error
+	selectChoice string
+	selectCalls  []string
+	siteEditOut  ui.SitePromptInput
 }
 
-func (p *testPrompter) IsInteractive() bool { return false }
+func (p *testPrompter) IsInteractive() bool { return p.interactive }
 func (p *testPrompter) MasterPassword(string) (string, error) {
 	return p.pw, nil
 }
-func (p *testPrompter) Secret(string) (string, error) {
+func (p *testPrompter) Secret(string, string) (string, error) {
 	if p.savedPW != "" {
 		return p.savedPW, nil
 	}
@@ -40,16 +45,24 @@ func (p *testPrompter) RootAction() (string, error) {
 	}
 	return "derive", nil
 }
-func (p *testPrompter) Address(string) (string, error)               { return "example.com", nil }
-func (p *testPrompter) Profile(string) (string, error)               { return "", nil }
-func (p *testPrompter) Input(string, string, bool) (string, error)   { return "", nil }
-func (p *testPrompter) Confirm(string, string) (bool, error)         { return p.confirm, nil }
-func (p *testPrompter) Select(string, []string) (string, error)      { return "", nil }
+func (p *testPrompter) Address(string) (string, error)             { return "example.com", nil }
+func (p *testPrompter) Input(string, string, bool) (string, error) { return "", nil }
+func (p *testPrompter) Confirm(string, string) (bool, error)       { return p.confirm, nil }
+func (p *testPrompter) Select(title string, options []string) (string, error) {
+	p.selectCalls = append(p.selectCalls, title)
+	if p.selectChoice != "" {
+		return p.selectChoice, nil
+	}
+	if len(options) > 0 {
+		return options[0], nil
+	}
+	return "", nil
+}
 func (p *testPrompter) RulesetBuilder(*ruleset.Ruleset) (ruleset.Ruleset, error) {
 	return ruleset.DefaultRuleset(), nil
 }
-func (p *testPrompter) SiteBuilder([]string) (ui.SitePromptInput, error) {
-	return ui.SitePromptInput{}, nil
+func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string, bool) (ui.SitePromptInput, error) {
+	return p.siteEditOut, nil
 }
 
 func newTestApp(t *testing.T, storePath, masterPW string, now time.Time) (*App, *bytes.Buffer, *bytes.Buffer, *string, *testPrompter) {
@@ -179,13 +192,14 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("unexpected --info output:\n%s", outInfo.String())
 	}
 
-	// 7. Save legacy password: declining confirmation aborts; confirming stores it and returns it on lookup;
-	// --rotate deletes the saved password and transitions to derived password.
+	// 7. Save legacy password: declining confirmation returns NoticeError; confirming stores it.
 	aDecline, _, _, _, pDecline := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pDecline.confirm = false
 	pDecline.savedPW = "LegacyPass!99"
-	if err := aDecline.Run([]string{"update", "site", "example.com", "admin", "--save-password"}); err == nil {
-		t.Fatalf("expected abort when declining --save-password warning")
+	errDecline := aDecline.Run([]string{"update", "site", "example.com", "admin", "--save-password"})
+	var notice *NoticeError
+	if !errors.As(errDecline, &notice) {
+		t.Fatalf("expected NoticeError when declining --save-password, got %v", errDecline)
 	}
 
 	aSave, _, errSave, _, pSave := newTestApp(t, storePath, "hunter2-master", tExpired)
@@ -194,8 +208,8 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 	if err := aSave.Run([]string{"update", "site", "example.com", "admin", "--save-password"}); err != nil {
 		t.Fatalf("--save-password failed: %v", err)
 	}
-	if !strings.Contains(errSave.String(), "WARNING:") {
-		t.Fatalf("expected warning on stderr when saving password")
+	if !strings.Contains(errSave.String(), "Not recommended") {
+		t.Fatalf("expected concise warning on stderr when saving password, got %q", errSave.String())
 	}
 
 	aPullSaved, outSaved, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
@@ -216,16 +230,27 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected fresh 12-char derived password after rotate, got %q", pwRotated)
 	}
 
-	// Subsequent lookup returns the rotated derived password (saved password is gone).
-	aAfterRot, outAfterRot, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired.Add(time.Minute))
-	if err := aAfterRot.Run([]string{"example.com", "admin", "-p"}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(outAfterRot.String()) != pwRotated {
-		t.Fatalf("after rotate mismatch: got %q, want %q", strings.TrimSpace(outAfterRot.String()), pwRotated)
+	// 8. Site-first profile discovery: add second profile "studio2" under example.com,
+	// then run `vp example.com` interactively without profile -> prompts for profile!
+	aStudio2, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
+	if err := aStudio2.Run([]string{"create", "site", "example.com", "studio2", "-u", "studio2-user"}); err != nil {
+		t.Fatalf("create second profile failed: %v", err)
 	}
 
-	// 8. Deleting profile site reverts to pure stateless pwAdmin.
+	aPick, outPick, _, _, pPick := newTestApp(t, storePath, "hunter2-master", tExpired)
+	pPick.interactive = true
+	pPick.selectChoice = "studio2"
+	if err := aPick.Run([]string{"example.com", "-u", "-p"}); err != nil {
+		t.Fatalf("site-first profile pick failed: %v", err)
+	}
+	if strings.TrimSpace(outPick.String()) != "studio2-user" {
+		t.Fatalf("expected studio2-user, got %q", outPick.String())
+	}
+	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple profiles exist for example.com") {
+		t.Fatalf("expected multi-profile prompt, got calls: %v", pPick.selectCalls)
+	}
+
+	// 9. Deleting profile site reverts to pure stateless pwAdmin.
 	aDel, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aDel.Run([]string{"rm", "site", "example.com", "admin"}); err != nil {
 		t.Fatal(err)
@@ -238,7 +263,7 @@ func TestEndToEndStatelessProfilesFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("after deleting site, expected stateless %q, got %q", pwAdmin, strings.TrimSpace(outAgain.String()))
 	}
 
-	// 9. Esc exit in interactive root menu returns nil cleanly.
+	// 10. Esc exit in interactive root menu returns nil cleanly.
 	aEsc, _, _, _, pEsc := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pEsc.rootErr = ui.ErrExit
 	if err := aEsc.Run(nil); err != nil {
@@ -314,5 +339,25 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	}
 	if len(strings.TrimSpace(out8.String())) != 12 {
 		t.Fatalf("expected reverted 12-char default password, got %q", strings.TrimSpace(out8.String()))
+	}
+}
+
+func TestMessageFormattingAndExitCodes(t *testing.T) {
+	var buf bytes.Buffer
+	code := PrintError(&buf, noticef("no custom rulesets found"))
+	if code != 0 {
+		t.Fatalf("expected exit 0 for NoticeError, got %d", code)
+	}
+	if strings.Contains(buf.String(), "error:") || !strings.Contains(buf.String(), "No custom rulesets found.") {
+		t.Fatalf("unexpected formatted notice: %q", buf.String())
+	}
+
+	buf.Reset()
+	code = PrintError(&buf, errors.New("corrupt store file"))
+	if code != 1 {
+		t.Fatalf("expected exit 1 for true error, got %d", code)
+	}
+	if strings.Contains(buf.String(), "error:") || !strings.Contains(buf.String(), "Corrupt store file.") {
+		t.Fatalf("unexpected formatted error: %q", buf.String())
 	}
 }

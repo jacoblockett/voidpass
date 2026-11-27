@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -272,6 +273,48 @@ func (s *Store) ReadSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]b
 		return nil, crypto.EnvelopePayload{}, true, err
 	}
 	return row, payload, true, nil
+}
+
+// SiteMatch pairs a stored row with its decrypted envelope payload.
+type SiteMatch struct {
+	Row     Row
+	Payload crypto.EnvelopePayload
+}
+
+// FindSitesByAddress scans authenticated real envelopes in memory and returns
+// all stored profiles belonging to normalizedAddress using its one-way SiteTag
+// (plus any legacy default row matching LookupID(normalizedAddress)).
+func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress string) []SiteMatch {
+	if keys == nil || len(s.Rows) == 0 {
+		return nil
+	}
+	wantTag := keys.SiteTag(normalizedAddress)
+	defaultLID := keys.LookupID(normalizedAddress)
+
+	var matches []SiteMatch
+	for i := range s.Rows {
+		row := s.Rows[i]
+		rowKey := keys.RowKey(row.LookupID)
+		payload, err := crypto.OpenEnvelope(row.Envelope, rowKey, row.Nonce, row.LookupID)
+		if err != nil {
+			continue
+		}
+		if payload.SiteTag == wantTag || (payload.SiteTag == "" && row.LookupID == defaultLID) {
+			matches = append(matches, SiteMatch{Row: row, Payload: payload})
+		}
+	}
+
+	sort.Slice(matches, func(i, j int) bool {
+		pi, pj := matches[i].Payload.Profile, matches[j].Payload.Profile
+		if pi == "" && pj != "" {
+			return true
+		}
+		if pi != "" && pj == "" {
+			return false
+		}
+		return pi < pj
+	})
+	return matches
 }
 
 // UpsertSite encrypts payload into a fixed-size envelope, inserts or updates

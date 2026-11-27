@@ -18,6 +18,7 @@ vp zoom.us studio2
 
 - Each profile is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
 - When you save local site data, each `(address, profile)` pair gets its own independent recipe in `~/.voidpass/store`.
+- If you look up a site interactively without specifying a profile, VoidPass only asks which profile to use when multiple profiles are stored for that site.
 
 ## Built-In Default Ruleset
 

@@ -67,7 +67,6 @@ func (a *App) Run(args []string) error {
 }
 
 func (a *App) runInternal(args []string) error {
-	// Extract optional global --store <path> flag anywhere before "--".
 	var filtered []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
@@ -151,47 +150,30 @@ func (a *App) runInteractiveHome() error {
 }
 
 func (a *App) runInteractiveDerive(totpOnly bool) error {
-	var rawAddr, profile string
-	step := 0
+	question := "Which site would you like to generate a password for?"
+	if totpOnly {
+		question = "Which site would you like to generate a TOTP code for?"
+	}
 	for {
-		switch step {
-		case 0:
-			var err error
-			rawAddr, err = a.Prompter.Address("Site address")
-			if err != nil {
-				return err
-			}
-			step = 1
-		case 1:
-			var err error
-			profile, err = a.Prompter.Profile("Profile")
-			if errors.Is(err, ui.ErrBack) {
-				step = 0
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			args := []string{rawAddr}
-			if profile != "" {
-				args = append(args, profile)
-			}
-			if totpOnly {
-				args = append(args, "--totp")
-			}
-			err = a.cmdDerive(args)
-			if errors.Is(err, ui.ErrBack) {
-				step = 1
-				continue
-			}
+		rawAddr, err := a.Prompter.Address(question)
+		if err != nil {
 			return err
 		}
+		args := []string{rawAddr}
+		if totpOnly {
+			args = append(args, "--totp")
+		}
+		err = a.cmdDerive(args)
+		if errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
 	}
 }
 
 func (a *App) runInteractiveSiteMenu() error {
 	for {
-		choice, err := a.Prompter.Select("Manage sites", []string{
+		choice, err := a.Prompter.Select("What would you like to do with sites?", []string{
 			"Create site",
 			"Inspect site",
 			"Update site",
@@ -219,7 +201,7 @@ func (a *App) runInteractiveSiteMenu() error {
 
 func (a *App) runInteractiveRulesetMenu() error {
 	for {
-		choice, err := a.Prompter.Select("Manage rulesets", []string{
+		choice, err := a.Prompter.Select("What would you like to do with rulesets?", []string{
 			"List rulesets",
 			"View ruleset",
 			"Create ruleset",
@@ -250,7 +232,7 @@ func (a *App) runInteractiveRulesetMenu() error {
 
 func (a *App) runInteractiveStoreMenu() error {
 	for {
-		choice, err := a.Prompter.Select("Manage store", []string{
+		choice, err := a.Prompter.Select("What would you like to do with your store?", []string{
 			"Export full store",
 			"Export selected sites",
 			"Export rulesets only",
@@ -261,7 +243,7 @@ func (a *App) runInteractiveStoreMenu() error {
 		}
 		switch choice {
 		case "Export full store":
-			out, pErr := a.Prompter.Input("Export destination file", "backup", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the export file?", "backup", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -270,14 +252,14 @@ func (a *App) runInteractiveStoreMenu() error {
 			}
 			err = a.cmdExport([]string{"-o", out})
 		case "Export selected sites":
-			addrsRaw, pErr := a.Prompter.Input("Site addresses (comma-separated)", "example.com", true)
+			addrsRaw, pErr := a.Prompter.Input("Which sites would you like to export? (comma-separated)", "example.com", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
 			if pErr != nil {
 				return pErr
 			}
-			out, pErr := a.Prompter.Input("Export destination file", "subset", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the export file?", "subset", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -293,7 +275,7 @@ func (a *App) runInteractiveStoreMenu() error {
 			args = append(args, "-o", out)
 			err = a.cmdExport(args)
 		case "Export rulesets only":
-			out, pErr := a.Prompter.Input("Export destination file", "rulesets", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", "rulesets", true)
 			if errors.Is(pErr, ui.ErrBack) {
 				continue
 			}
@@ -316,7 +298,7 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 	rest := args
 	if len(args) == 0 {
 		var err error
-		noun, err = a.Prompter.Select(fmt.Sprintf("%s what?", verb), []string{"site", "ruleset"})
+		noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"site", "ruleset"})
 		if err != nil {
 			return err
 		}
@@ -365,7 +347,7 @@ func (a *App) dispatchList(args []string) error {
 	case "ruleset", "rulesets":
 		return a.cmdListRulesets(args[1:])
 	case "site", "sites":
-		return errors.New("listing sites is intentionally unsupported: VoidPass never stores plaintext site addresses on disk")
+		return noticef("listing sites is unsupported because VoidPass never stores site addresses on disk")
 	case "-h", "--help":
 		a.printHelp()
 		return nil
@@ -374,8 +356,6 @@ func (a *App) dispatchList(args []string) error {
 	}
 }
 
-// loadStoreIfExists returns (store, path, true, nil) if the store file exists, or
-// (nil, path, false, nil) if it does not exist yet.
 func (a *App) loadStoreIfExists() (*store.Store, string, bool, error) {
 	p, err := a.storePath()
 	if err != nil {
@@ -391,7 +371,6 @@ func (a *App) loadStoreIfExists() (*store.Store, string, bool, error) {
 	return st, p, true, nil
 }
 
-// loadOrInitStore loads the existing store or initializes a new one in memory.
 func (a *App) loadOrInitStore() (*store.Store, string, bool, error) {
 	st, p, existed, err := a.loadStoreIfExists()
 	if err != nil {

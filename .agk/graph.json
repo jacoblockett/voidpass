@@ -22,11 +22,12 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts}.go (Charmbracelet huh v0.8.0 + Bubble Tea nav wrapper + spf13/pflag). Master password is NEVER accepted as a CLI argument (always masked huh prompt on TTY or piped stdin). Root syntax: vp \u003caddress\u003e [profile] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -u/--username, -m/--email, -n/--note, -c/--recovery, -t/--totp, -i/--info, -p/--print, --store). Single field getter copies to clipboard (or stdout with -p); multiple getters print labeled lines; -t relays remaining validity seconds; --info never prints live TOTP or saved passwords. Bare vp opens 5-item menu (Generate password, Generate TOTP, Manage sites, Manage rulesets, Manage store) with zero CLI flag hints, example.com placeholders, Backspace go-back, and Esc clean exit.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts}.go (Charmbracelet huh v0.8.0 + Bubble Tea nav wrapper + lipgloss + spf13/pflag). Master password is NEVER accepted as a CLI argument (always masked huh prompt on TTY or piped stdin). Root syntax: vp \u003caddress\u003e [profile] [flags] (-r/--ruleset, --rotate/--rot, -e/--expires, -u/--username, -m/--email, -n/--note, -c/--recovery, -t/--totp, -i/--info, -p/--print, --store). Site-first profile discovery via encrypted SiteTag prompts for profile only when multiple profiles exist. navModel renders backspace/esc inline on huh's native help footer and returns empty View on quit/transition so screens redraw in place without stacking scrollback. Interactive site editor uses a field-picker menu with dim truncated previews (**** for password, 16-char ellipsis for notes/recovery/TOTP), strikethrough disabled Ruleset when 0 custom rulesets exist, short yellow password warning, and non-destructive back. Output colors: red (exit 1) for true errors, yellow (exit 0) for NoticeError/warnings, neutral for pure info, no 'error:' prefix, sentence-cased.",
       "keywords": [
         "backspace",
         "cli",
         "clipboard",
+        "colors",
         "commands",
         "esc",
         "field-getters",
@@ -35,6 +36,7 @@
         "interactive",
         "no-em-dash",
         "profile",
+        "site-editor",
         "stdout",
         "totp",
         "ux",
@@ -47,7 +49,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T00:22:51Z"
+      "updated_at": "2026-11-27T02:48:19Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -253,7 +255,7 @@
     "storage-obfuscation": {
       "id": "storage-obfuscation",
       "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
-      "body": "Implemented in internal/store (store.go). Self-contained extensionless flat binary VPDB v1 stored at ~/.voidpass/store via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id over canonical address+profile key, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds Rotated bool, Expires, Username, Email, Note, RecoveryCodes, TOTP, SavedPassword, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes, fresh chaff replacement on DeleteSite.",
+      "body": "Implemented in internal/store (store.go). Self-contained extensionless flat binary VPDB v1 stored at ~/.voidpass/store via os.UserHomeDir() (overridable via --store, VOIDPASS_STORE, or VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header (VPDB magic, v1, 16B global_salt, argon2 params, flags) + JSON rulesets section + shuffled uniform 1,184-byte rows (32B lookup_id over canonical address+profile key, 16B rot_salt, 8B rotated_at, 64B null-padded ruleset name, 24B nonce, 1,040B envelope). Envelope holds one-way SiteTag (HMAC-SHA256(K_lookup, 'voidpass:sitetag:' + address)[:16], never storing site addresses so list sites stays impossible while enabling zero-correlation site-first profile discovery via FindSitesByAddress), Profile, Rotated bool, Expires, Username, Email, Note, RecoveryCodes, TOTP, SavedPassword, padded with crypto/rand to 1,024B + 16B Poly1305 tag with lookup_id as AAD. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes, fresh chaff replacement on DeleteSite.",
       "keywords": [
         "aad",
         "anti-forensics",
@@ -264,6 +266,7 @@
         "obfuscation",
         "padding",
         "schema",
+        "sitetag",
         "sqlite",
         "storage",
         "totp"
@@ -273,7 +276,7 @@
         "internal/crypto/crypto.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T00:22:51Z"
+      "updated_at": "2026-11-27T02:48:19Z"
     }
   },
   "edges": [

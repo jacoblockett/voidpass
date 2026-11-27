@@ -185,3 +185,52 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 		t.Fatalf("expected ErrDifferentGlobalSalt, got %v", err)
 	}
 }
+
+func TestFindSitesByAddressSiteTag(t *testing.T) {
+	st, err := New(testParams(), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := crypto.DeriveStoreKeys("master", st.Header.GlobalSalt[:], st.Header.Argon2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tagZoom := keys.SiteTag("zoom.us")
+	tagOther := keys.SiteTag("example.com")
+
+	addProfile := func(addr, prof, tag string) {
+		key := addr
+		if prof != "" {
+			key = addr + "\x00" + prof
+		}
+		lid := keys.LookupID(key)
+		var rs [crypto.RotSaltSize]byte
+		_ = crypto.RandomBytes(rs[:])
+		if err := st.UpsertSite(keys, lid, rs, 1000, "", crypto.EnvelopePayload{
+			SiteTag: tag,
+			Profile: prof,
+			Note:    "note-" + prof,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	addProfile("zoom.us", "", tagZoom)
+	addProfile("zoom.us", "studio1", tagZoom)
+	addProfile("zoom.us", "studio2", tagZoom)
+	addProfile("example.com", "admin", tagOther)
+
+	matches := st.FindSitesByAddress(keys, "zoom.us")
+	if len(matches) != 3 {
+		t.Fatalf("expected 3 zoom.us profiles, got %d", len(matches))
+	}
+	if matches[0].Payload.Profile != "" || matches[1].Payload.Profile != "studio1" || matches[2].Payload.Profile != "studio2" {
+		t.Fatalf("unexpected profile order: %q, %q, %q",
+			matches[0].Payload.Profile, matches[1].Payload.Profile, matches[2].Payload.Profile)
+	}
+
+	if none := st.FindSitesByAddress(keys, "unknown.example.org"); len(none) != 0 {
+		t.Fatalf("expected 0 matches for unknown site, got %d", len(none))
+	}
+}

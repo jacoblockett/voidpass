@@ -15,6 +15,92 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const defaultProfileChoice = "Default (no profile)"
+
+// resolveSiteSelection resolves a site row using either an explicit profile or
+// site-first encrypted SiteTag discovery (prompting only when multiple profiles exist).
+func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, normAddr, explicitProfile string, allowDefaultFallback bool) (string, *store.Row, crypto.EnvelopePayload, bool, error) {
+	if st == nil || keys == nil {
+		return explicitProfile, nil, crypto.EnvelopePayload{}, false, nil
+	}
+
+	if explicitProfile != "" {
+		key := normalize.Key(normAddr, explicitProfile)
+		lid := keys.LookupID(key)
+		row, payload, found, err := st.ReadSite(keys, lid)
+		if err != nil {
+			if errors.Is(err, crypto.ErrEnvelopeAuth) {
+				return explicitProfile, nil, crypto.EnvelopePayload{}, true, fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normalize.DisplayLabel(normAddr, explicitProfile))
+			}
+			return explicitProfile, nil, crypto.EnvelopePayload{}, true, err
+		}
+		return explicitProfile, row, payload, found, nil
+	}
+
+	matches := st.FindSitesByAddress(keys, normAddr)
+	if len(matches) == 0 {
+		return "", nil, crypto.EnvelopePayload{}, false, nil
+	}
+
+	// Single match: if it's the default profile (or we don't need a stateless fallback), use it directly.
+	if len(matches) == 1 {
+		m := matches[0]
+		if m.Payload.Profile == "" || !allowDefaultFallback || !a.Prompter.IsInteractive() {
+			row := m.Row
+			return m.Payload.Profile, &row, m.Payload, true, nil
+		}
+		// Only a named profile exists during password derivation in interactive mode:
+		// let the user pick it or fall back to default stateless derivation.
+		choice, err := a.Prompter.Select(
+			fmt.Sprintf("Found profile %q for %s. Which profile would you like to use?", m.Payload.Profile, normAddr),
+			[]string{m.Payload.Profile, defaultProfileChoice},
+		)
+		if err != nil {
+			return "", nil, crypto.EnvelopePayload{}, false, err
+		}
+		if choice == defaultProfileChoice {
+			return "", nil, crypto.EnvelopePayload{}, false, nil
+		}
+		row := m.Row
+		return m.Payload.Profile, &row, m.Payload, true, nil
+	}
+
+	// Multiple profiles exist for this site: prompt the user to choose one.
+	if !a.Prompter.IsInteractive() {
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			if m.Payload.Profile == "" {
+				names[i] = "(default)"
+			} else {
+				names[i] = m.Payload.Profile
+			}
+		}
+		return "", nil, crypto.EnvelopePayload{}, false, noticef("multiple profiles exist for %s (%s); specify one on the command line", normAddr, strings.Join(names, ", "))
+	}
+
+	options := make([]string, 0, len(matches))
+	byOption := make(map[string]store.SiteMatch, len(matches))
+	for _, m := range matches {
+		opt := m.Payload.Profile
+		if opt == "" {
+			opt = defaultProfileChoice
+		}
+		options = append(options, opt)
+		byOption[opt] = m
+	}
+
+	choice, err := a.Prompter.Select(
+		fmt.Sprintf("Multiple profiles exist for %s. Which profile would you like to use?", normAddr),
+		options,
+	)
+	if err != nil {
+		return "", nil, crypto.EnvelopePayload{}, false, err
+	}
+	chosen := byOption[choice]
+	row := chosen.Row
+	return chosen.Payload.Profile, &row, chosen.Payload, true, nil
+}
+
 func (a *App) cmdDerive(args []string) error {
 	fs := pflag.NewFlagSet("vp", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
@@ -50,26 +136,24 @@ func (a *App) cmdDerive(args []string) error {
 	rotate = rotate || rotAlias
 
 	pos := fs.Args()
-	var rawAddr, profile string
+	var rawAddr, explicitProfile string
 	if len(pos) >= 1 {
 		rawAddr = pos[0]
 	} else {
 		var err error
-		rawAddr, err = a.Prompter.Address("Site address")
+		rawAddr, err = a.Prompter.Address("Which site would you like to access?")
 		if err != nil {
 			return err
 		}
 	}
 	if len(pos) >= 2 {
-		profile = normalize.Profile(pos[1])
+		explicitProfile = normalize.Profile(pos[1])
 	}
 
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
 	}
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
 
 	var parsedExpires string
 	if expiresFlag != "" {
@@ -80,7 +164,7 @@ func (a *App) cmdDerive(args []string) error {
 		parsedExpires = sp.String()
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -91,6 +175,7 @@ func (a *App) cmdDerive(args []string) error {
 		storePath   string
 		storeExists bool
 		keys        *crypto.StoreKeys
+		profile     = explicitProfile
 		siteRow     *store.Row
 		payload     crypto.EnvelopePayload
 		siteExists  bool
@@ -108,22 +193,29 @@ func (a *App) cmdDerive(args []string) error {
 		}
 	}
 
+	pullCount := 0
+	for _, flagSet := range []bool{getUsername, getEmail, getNote, getRecovery, getTOTP} {
+		if flagSet {
+			pullCount++
+		}
+	}
+
 	if st != nil {
 		keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 		if err != nil {
 			return err
 		}
 		if storeExists {
-			lid := keys.LookupID(key)
-			siteRow, payload, siteExists, err = st.ReadSite(keys, lid)
+			allowDefault := !showInfo && pullCount == 0
+			profile, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitProfile, allowDefault)
 			if err != nil {
-				if errors.Is(err, crypto.ErrEnvelopeAuth) {
-					return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", label)
-				}
 				return err
 			}
 		}
 	}
+
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
 	// Covertly create or update state on --rotate or --expires.
 	if needsStateWrite {
@@ -143,6 +235,9 @@ func (a *App) cmdDerive(args []string) error {
 			}
 			rotatedAt = nowUnix
 		}
+
+		payload.SiteTag = keys.SiteTag(normAddr)
+		payload.Profile = profile
 
 		if rotate {
 			if err := crypto.RandomBytes(rotSalt[:]); err != nil {
@@ -170,7 +265,6 @@ func (a *App) cmdDerive(args []string) error {
 		siteExists = true
 	}
 
-	// Handle --info inspection.
 	if showInfo {
 		if !siteExists {
 			fmt.Fprintf(a.Stdout, "Site: %s\nState: stateless (no local recipe stored)\nRuleset: default\n", label)
@@ -180,16 +274,9 @@ func (a *App) cmdDerive(args []string) error {
 		return nil
 	}
 
-	// Handle individual field pull flags (-u, -m, -n, -c, -t).
-	pullCount := 0
-	for _, flagSet := range []bool{getUsername, getEmail, getNote, getRecovery, getTOTP} {
-		if flagSet {
-			pullCount++
-		}
-	}
 	if pullCount > 0 {
 		if !siteExists {
-			return fmt.Errorf("no local recipe stored for %s", label)
+			return noticef("no local recipe stored for %s", label)
 		}
 		return a.handleFieldPull(label, payload, getUsername, getEmail, getNote, getRecovery, getTOTP, printOut)
 	}
@@ -206,12 +293,11 @@ func (a *App) cmdDerive(args []string) error {
 				if profile != "" {
 					rotateHint = normAddr + " " + profile
 				}
-				fmt.Fprintf(a.Stderr, "Warning: password for %s expired %s ago. Rotate with: vp %s --rotate\n", label, overdue, rotateHint)
+				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", label, overdue, rotateHint))
 			}
 		}
 	}
 
-	// If the site has a saved legacy password (and was not rotated), return it directly.
 	var password string
 	if siteExists && payload.SavedPassword != "" {
 		password = payload.SavedPassword
@@ -262,31 +348,31 @@ func (a *App) handleFieldPull(label string, payload crypto.EnvelopePayload, getU
 
 	if getU {
 		if payload.Username == "" {
-			return fmt.Errorf("no username stored for %s", label)
+			return noticef("no username stored for %s", label)
 		}
 		items = append(items, pulled{name: "Username", val: payload.Username})
 	}
 	if getM {
 		if payload.Email == "" {
-			return fmt.Errorf("no email stored for %s", label)
+			return noticef("no email stored for %s", label)
 		}
 		items = append(items, pulled{name: "Email", val: payload.Email})
 	}
 	if getN {
 		if payload.Note == "" {
-			return fmt.Errorf("no note stored for %s", label)
+			return noticef("no note stored for %s", label)
 		}
 		items = append(items, pulled{name: "Note", val: payload.Note})
 	}
 	if getC {
 		if len(payload.RecoveryCodes) == 0 {
-			return fmt.Errorf("no recovery codes stored for %s", label)
+			return noticef("no recovery codes stored for %s", label)
 		}
 		items = append(items, pulled{name: "Recovery codes", val: strings.Join(payload.RecoveryCodes, "\n")})
 	}
 	if getT {
 		if payload.TOTP == "" {
-			return fmt.Errorf("no TOTP secret stored for %s", label)
+			return noticef("no TOTP secret stored for %s", label)
 		}
 		code, rem, err := totp.CodeAt(payload.TOTP, a.now())
 		if err != nil {

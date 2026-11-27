@@ -32,7 +32,7 @@ func (a *App) cmdExport(args []string) error {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("no local store found to export")
+		return noticef("no local store found to export")
 	}
 
 	var data []byte
@@ -44,7 +44,7 @@ func (a *App) cmdExport(args []string) error {
 			return err
 		}
 	case len(addresses) > 0:
-		masterPW, err := a.Prompter.MasterPassword("Master password")
+		masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 		if err != nil {
 			return err
 		}
@@ -52,13 +52,20 @@ func (a *App) cmdExport(args []string) error {
 		if err != nil {
 			return err
 		}
-		lids := make([][crypto.LookupIDSize]byte, 0, len(addresses))
+		var lids [][crypto.LookupIDSize]byte
 		for _, raw := range addresses {
 			norm, err := normalize.Address(raw)
 			if err != nil {
 				return err
 			}
-			lids = append(lids, keys.LookupID(norm))
+			// Include all profiles stored under this site via encrypted SiteTag.
+			matches := st.FindSitesByAddress(keys, norm)
+			for _, m := range matches {
+				lids = append(lids, m.Row.LookupID)
+			}
+		}
+		if len(lids) == 0 {
+			return noticef("none of the requested sites were found in the local store")
 		}
 		var found int
 		data, found, err = st.ExportSelective(lids, 64)
@@ -66,7 +73,7 @@ func (a *App) cmdExport(args []string) error {
 			return err
 		}
 		if found == 0 {
-			return fmt.Errorf("none of the requested site(s) were found in the local store")
+			return noticef("none of the requested sites were found in the local store")
 		}
 	default:
 		data, err = st.ExportFull(nil)
@@ -101,7 +108,7 @@ func (a *App) cmdImport(args []string) error {
 		inFile = strings.TrimSpace(fs.Arg(0))
 	} else {
 		var err error
-		inFile, err = a.Prompter.Input("Export file path to import", "backup", true)
+		inFile, err = a.Prompter.Input("Which export file would you like to import?", "backup", true)
 		if err != nil {
 			return err
 		}
@@ -123,7 +130,7 @@ func (a *App) cmdImport(args []string) error {
 
 	onConflict := func(name string, _, _ ruleset.Ruleset) (bool, error) {
 		return a.Prompter.Confirm(
-			fmt.Sprintf("Ruleset %q differs between local store and import. Overwrite local?", name),
+			fmt.Sprintf("Ruleset %q differs between your local store and the import. Overwrite local?", name),
 			"Choose No to keep your local ruleset definition.",
 		)
 	}

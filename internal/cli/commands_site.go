@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -9,13 +8,15 @@ import (
 	"github.com/jacoblockett/voidpass/internal/crypto"
 	"github.com/jacoblockett/voidpass/internal/duration"
 	"github.com/jacoblockett/voidpass/internal/normalize"
+	"github.com/jacoblockett/voidpass/internal/store"
 	"github.com/jacoblockett/voidpass/internal/totp"
+	"github.com/jacoblockett/voidpass/internal/ui"
 	"github.com/spf13/pflag"
 )
 
-const savedPasswordWarning = "WARNING: Saving a literal password to disk breaks VoidPass's zero-passwords-on-disk guarantee for this site. Rotate the site later to delete the saved password and switch to derived generation."
+const shortSavedPasswordWarning = "Not recommended. Stores a password on disk until rotated."
 
-func (a *App) promptAddressAndProfile(pos []string, title string) (string, string, error) {
+func (a *App) promptSiteAddress(pos []string, question string) (string, string, error) {
 	if len(pos) >= 1 {
 		prof := ""
 		if len(pos) >= 2 {
@@ -23,27 +24,23 @@ func (a *App) promptAddressAndProfile(pos []string, title string) (string, strin
 		}
 		return pos[0], prof, nil
 	}
-	addr, err := a.Prompter.Address(title)
+	addr, err := a.Prompter.Address(question)
 	if err != nil {
 		return "", "", err
 	}
-	prof, err := a.Prompter.Profile("Profile")
-	if err != nil {
-		return "", "", err
-	}
-	return addr, prof, nil
+	return addr, "", nil
 }
 
-func (a *App) promptSavedPasswordWithWarning() (string, error) {
-	fmt.Fprintln(a.Stderr, savedPasswordWarning)
-	ok, err := a.Prompter.Confirm("Store this password on disk anyway?", savedPasswordWarning)
+func (a *App) promptSavedPasswordCLI() (string, error) {
+	printWarning(a.Stderr, shortSavedPasswordWarning)
+	ok, err := a.Prompter.Confirm("Store a fixed password on disk for this site?", shortSavedPasswordWarning)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
-		return "", fmt.Errorf("aborted: password was not saved to disk")
+		return "", noticef("password was not saved to disk")
 	}
-	return a.Prompter.Secret("Password to save")
+	return a.Prompter.Secret("Enter the password to save for this site:", warnStyle.Render(shortSavedPasswordWarning))
 }
 
 func (a *App) cmdCreateSite(args []string) error {
@@ -67,13 +64,13 @@ func (a *App) cmdCreateSite(args []string) error {
 	fs.StringVarP(&noteFlag, "note", "n", "", "encrypted note (prefix @path to read from file)")
 	fs.StringArrayVarP(&recoveryList, "recovery", "c", nil, "2FA recovery codes (comma-separated or repeatable)")
 	fs.StringVarP(&totpFlag, "totp", "t", "", "TOTP secret or otpauth:// URI")
-	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site (prompts masked with warning)")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address")
+	rawAddr, profile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to create a recipe for?")
 	if err != nil {
 		return err
 	}
@@ -81,8 +78,6 @@ func (a *App) cmdCreateSite(args []string) error {
 	if err != nil {
 		return err
 	}
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, _, err := a.loadOrInitStore()
 	if err != nil {
@@ -95,59 +90,62 @@ func (a *App) cmdCreateSite(args []string) error {
 
 	var payload crypto.EnvelopePayload
 	if !anyFlag && a.Prompter.IsInteractive() {
-		in, err := a.Prompter.SiteBuilder(sortedRulesetNames(st))
+		initial := ui.SitePromptInput{Profile: profile}
+		edited, err := a.Prompter.SiteEditor(normAddr, initial, sortedRulesetNames(st), profile == "")
 		if err != nil {
 			return err
 		}
-		rulesetName = in.Ruleset
-		expiresFlag = in.Expires
-		usernameFlag = in.Username
-		emailFlag = in.Email
-		noteFlag = in.Note
-		payload.RecoveryCodes = in.RecoveryCodes
-		totpFlag = in.TOTP
-		savePassword = in.SavePassword
+		profile = edited.Profile
+		rulesetName = edited.Ruleset
+		payload.Expires = edited.Expires
+		payload.Username = edited.Username
+		payload.Email = edited.Email
+		payload.SavedPassword = edited.SavedPassword
+		payload.Note = edited.Note
+		payload.RecoveryCodes = edited.RecoveryCodes
+		payload.TOTP = edited.TOTP
 	} else {
+		if rulesetName != "" {
+			if _, ok := st.Rulesets[rulesetName]; !ok {
+				return fmt.Errorf("ruleset %q not found", rulesetName)
+			}
+		}
+		if expiresFlag != "" {
+			sp, err := duration.Parse(expiresFlag)
+			if err != nil {
+				return err
+			}
+			payload.Expires = sp.String()
+		}
+		payload.Username = strings.TrimSpace(usernameFlag)
+		payload.Email = strings.TrimSpace(emailFlag)
+		if noteFlag != "" {
+			noteText, err := resolveNoteInput(noteFlag)
+			if err != nil {
+				return err
+			}
+			payload.Note = noteText
+		}
 		payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
+		if totpFlag != "" {
+			if _, err := totp.Parse(totpFlag); err != nil {
+				return err
+			}
+			payload.TOTP = strings.TrimSpace(totpFlag)
+		}
+		if savePassword {
+			savedPW, err := a.promptSavedPasswordCLI()
+			if err != nil {
+				return err
+			}
+			payload.SavedPassword = savedPW
+		}
 	}
 
-	if rulesetName != "" {
-		if _, ok := st.Rulesets[rulesetName]; !ok {
-			return fmt.Errorf("ruleset %q not found", rulesetName)
-		}
-	}
-	if expiresFlag != "" {
-		sp, err := duration.Parse(expiresFlag)
-		if err != nil {
-			return err
-		}
-		payload.Expires = sp.String()
-	}
-	payload.Username = strings.TrimSpace(usernameFlag)
-	payload.Email = strings.TrimSpace(emailFlag)
-	if noteFlag != "" {
-		noteText, err := resolveNoteInput(noteFlag)
-		if err != nil {
-			return err
-		}
-		payload.Note = noteText
-	}
-	if totpFlag != "" {
-		if _, err := totp.Parse(totpFlag); err != nil {
-			return err
-		}
-		payload.TOTP = strings.TrimSpace(totpFlag)
-	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
-	if savePassword {
-		savedPW, err := a.promptSavedPasswordWithWarning()
-		if err != nil {
-			return err
-		}
-		payload.SavedPassword = savedPW
-	}
-
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -160,6 +158,9 @@ func (a *App) cmdCreateSite(args []string) error {
 	if _, _, exists := st.FindRow(lid); exists {
 		return fmt.Errorf("site %s already exists", label)
 	}
+
+	payload.SiteTag = keys.SiteTag(normAddr)
+	payload.Profile = profile
 
 	var rotSalt [crypto.RotSaltSize]byte
 	if err := crypto.RandomBytes(rotSalt[:]); err != nil {
@@ -182,7 +183,7 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 
-	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address")
+	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to inspect?")
 	if err != nil {
 		return err
 	}
@@ -190,18 +191,16 @@ func (a *App) cmdGetSite(args []string) error {
 	if err != nil {
 		return err
 	}
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, _, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("no local recipe stored for %s", label)
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -210,16 +209,12 @@ func (a *App) cmdGetSite(args []string) error {
 		return err
 	}
 
-	lid := keys.LookupID(key)
-	row, payload, found, err := st.ReadSite(keys, lid)
+	profile, row, payload, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
 	if err != nil {
-		if errors.Is(err, crypto.ErrEnvelopeAuth) {
-			return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", label)
-		}
 		return err
 	}
 	if !found {
-		return fmt.Errorf("no local recipe stored for %s", label)
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
 	}
 
 	a.renderSiteInfo(normAddr, profile, row, payload)
@@ -266,14 +261,14 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearTOTP, "clear-totp", false, "clear stored TOTP secret")
 	fs.BoolVar(&clearRuleset, "clear-ruleset", false, "unbind custom ruleset (revert to default)")
 	fs.BoolVar(&clearExpires, "clear-expires", false, "clear expiration interval")
-	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site (prompts masked with warning)")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
 	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address to update")
+	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to update?")
 	if err != nil {
 		return err
 	}
@@ -281,15 +276,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 	if err != nil {
 		return err
 	}
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, exists, err := a.loadOrInitStore()
 	if err != nil {
 		return err
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -298,34 +291,28 @@ func (a *App) cmdUpdateSite(args []string) error {
 		return err
 	}
 
-	lid := keys.LookupID(key)
 	var (
+		profile      = explicitProfile
 		rotSalt      [crypto.RotSaltSize]byte
 		rotatedAt    int64
 		boundRuleset string
 		payload      crypto.EnvelopePayload
+		found        bool
 	)
 
 	if exists {
-		row, existingPayload, found, err := st.ReadSite(keys, lid)
+		var row *store.Row
+		profile, row, payload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
 		if err != nil {
-			if errors.Is(err, crypto.ErrEnvelopeAuth) {
-				return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", label)
-			}
 			return err
 		}
 		if found {
 			rotSalt = row.RotSalt
 			rotatedAt = row.RotatedAt
 			boundRuleset = row.Ruleset
-			payload = existingPayload
-		} else {
-			if err := crypto.RandomBytes(rotSalt[:]); err != nil {
-				return err
-			}
-			rotatedAt = a.now().Unix()
 		}
-	} else {
+	}
+	if !found {
 		if err := crypto.RandomBytes(rotSalt[:]); err != nil {
 			return err
 		}
@@ -340,130 +327,129 @@ func (a *App) cmdUpdateSite(args []string) error {
 		fs.Changed("clear-expires") || fs.Changed("save-password") || fs.Changed("clear-saved-password")
 
 	if !anyFlag && a.Prompter.IsInteractive() {
-		in, err := a.Prompter.SiteBuilder(sortedRulesetNames(st))
+		initial := ui.SitePromptInput{
+			Profile:       profile,
+			Ruleset:       boundRuleset,
+			Expires:       payload.Expires,
+			Username:      payload.Username,
+			Email:         payload.Email,
+			SavedPassword: payload.SavedPassword,
+			Note:          payload.Note,
+			RecoveryCodes: payload.RecoveryCodes,
+			TOTP:          payload.TOTP,
+		}
+		edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, profile), initial, sortedRulesetNames(st), !found)
 		if err != nil {
 			return err
 		}
-		if in.Ruleset != "" {
-			boundRuleset = in.Ruleset
+		if !found {
+			profile = edited.Profile
 		}
-		if in.Expires != "" {
-			sp, err := duration.Parse(in.Expires)
+		boundRuleset = edited.Ruleset
+		payload.Expires = edited.Expires
+		payload.Username = edited.Username
+		payload.Email = edited.Email
+		payload.SavedPassword = edited.SavedPassword
+		payload.Note = edited.Note
+		payload.RecoveryCodes = edited.RecoveryCodes
+		payload.TOTP = edited.TOTP
+	} else {
+		if clearRuleset {
+			boundRuleset = ""
+		}
+		if fs.Changed("ruleset") {
+			if rulesetName != "" {
+				if _, ok := st.Rulesets[rulesetName]; !ok {
+					return fmt.Errorf("ruleset %q not found", rulesetName)
+				}
+			}
+			boundRuleset = rulesetName
+		}
+
+		if clearExpires {
+			payload.Expires = ""
+		}
+		if fs.Changed("expires") {
+			sp, err := duration.Parse(expiresFlag)
 			if err != nil {
 				return err
 			}
 			payload.Expires = sp.String()
 		}
-		if in.Username != "" {
-			payload.Username = in.Username
+
+		if clearUsername {
+			payload.Username = ""
 		}
-		if in.Email != "" {
-			payload.Email = in.Email
+		if fs.Changed("username") {
+			payload.Username = strings.TrimSpace(usernameFlag)
 		}
-		if in.Note != "" {
-			payload.Note = in.Note
+
+		if clearEmail {
+			payload.Email = ""
 		}
-		if len(in.RecoveryCodes) > 0 {
-			payload.RecoveryCodes = in.RecoveryCodes
+		if fs.Changed("email") {
+			payload.Email = strings.TrimSpace(emailFlag)
 		}
-		if in.TOTP != "" {
-			if _, err := totp.Parse(in.TOTP); err != nil {
+
+		if clearNote {
+			payload.Note = ""
+		}
+		if fs.Changed("note") {
+			txt, err := resolveNoteInput(noteFlag)
+			if err != nil {
 				return err
 			}
-			payload.TOTP = in.TOTP
+			payload.Note = txt
 		}
-		savePassword = in.SavePassword
-	}
-
-	if clearRuleset {
-		boundRuleset = ""
-	}
-	if fs.Changed("ruleset") {
-		if rulesetName != "" {
-			if _, ok := st.Rulesets[rulesetName]; !ok {
-				return fmt.Errorf("ruleset %q not found", rulesetName)
+		if fs.Changed("append-note") {
+			txt, err := resolveNoteInput(appendNote)
+			if err != nil {
+				return err
+			}
+			if payload.Note == "" {
+				payload.Note = txt
+			} else {
+				payload.Note = payload.Note + "\n" + txt
 			}
 		}
-		boundRuleset = rulesetName
-	}
 
-	if clearExpires {
-		payload.Expires = ""
-	}
-	if fs.Changed("expires") {
-		sp, err := duration.Parse(expiresFlag)
-		if err != nil {
-			return err
+		if clearRecovery {
+			payload.RecoveryCodes = nil
 		}
-		payload.Expires = sp.String()
-	}
-
-	if clearUsername {
-		payload.Username = ""
-	}
-	if fs.Changed("username") {
-		payload.Username = strings.TrimSpace(usernameFlag)
-	}
-
-	if clearEmail {
-		payload.Email = ""
-	}
-	if fs.Changed("email") {
-		payload.Email = strings.TrimSpace(emailFlag)
-	}
-
-	if clearNote {
-		payload.Note = ""
-	}
-	if fs.Changed("note") {
-		txt, err := resolveNoteInput(noteFlag)
-		if err != nil {
-			return err
+		if fs.Changed("recovery") {
+			payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
 		}
-		payload.Note = txt
-	}
-	if fs.Changed("append-note") {
-		txt, err := resolveNoteInput(appendNote)
-		if err != nil {
-			return err
+		if fs.Changed("add-recovery") {
+			payload.RecoveryCodes = append(payload.RecoveryCodes, parseRecoveryFlags(addRecovery)...)
 		}
-		if payload.Note == "" {
-			payload.Note = txt
-		} else {
-			payload.Note = payload.Note + "\n" + txt
+
+		if clearTOTP {
+			payload.TOTP = ""
+		}
+		if fs.Changed("totp") {
+			if _, err := totp.Parse(totpFlag); err != nil {
+				return err
+			}
+			payload.TOTP = strings.TrimSpace(totpFlag)
+		}
+
+		if clearSavedPassword {
+			payload.SavedPassword = ""
+		}
+		if savePassword {
+			savedPW, err := a.promptSavedPasswordCLI()
+			if err != nil {
+				return err
+			}
+			payload.SavedPassword = savedPW
 		}
 	}
 
-	if clearRecovery {
-		payload.RecoveryCodes = nil
-	}
-	if fs.Changed("recovery") {
-		payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
-	}
-	if fs.Changed("add-recovery") {
-		payload.RecoveryCodes = append(payload.RecoveryCodes, parseRecoveryFlags(addRecovery)...)
-	}
-
-	if clearTOTP {
-		payload.TOTP = ""
-	}
-	if fs.Changed("totp") {
-		if _, err := totp.Parse(totpFlag); err != nil {
-			return err
-		}
-		payload.TOTP = strings.TrimSpace(totpFlag)
-	}
-
-	if clearSavedPassword {
-		payload.SavedPassword = ""
-	}
-	if savePassword {
-		savedPW, err := a.promptSavedPasswordWithWarning()
-		if err != nil {
-			return err
-		}
-		payload.SavedPassword = savedPW
-	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
+	lid := keys.LookupID(key)
+	payload.SiteTag = keys.SiteTag(normAddr)
+	payload.Profile = profile
 
 	if err := st.UpsertSite(keys, lid, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 		return err
@@ -482,7 +468,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 
-	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address to delete")
+	rawAddr, explicitProfile, err := a.promptSiteAddress(fs.Args(), "Which site would you like to delete?")
 	if err != nil {
 		return err
 	}
@@ -490,18 +476,16 @@ func (a *App) cmdDeleteSite(args []string) error {
 	if err != nil {
 		return err
 	}
-	key := normalize.Key(normAddr, profile)
-	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("no local recipe stored for %s", label)
+		return noticef("no local recipe stored for %s", normalize.DisplayLabel(normAddr, explicitProfile))
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -510,13 +494,22 @@ func (a *App) cmdDeleteSite(args []string) error {
 		return err
 	}
 
-	lid := keys.LookupID(key)
+	profile, _, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitProfile, false)
+	if err != nil {
+		return err
+	}
+	label := normalize.DisplayLabel(normAddr, profile)
+	if !found {
+		return noticef("no local recipe stored for %s", label)
+	}
+
+	lid := keys.LookupID(normalize.Key(normAddr, profile))
 	deleted, err := st.DeleteSite(keys, lid)
 	if err != nil {
 		return err
 	}
 	if !deleted {
-		return fmt.Errorf("no local recipe stored for %s", label)
+		return noticef("no local recipe stored for %s", label)
 	}
 	if err := st.Save(storePath); err != nil {
 		return err

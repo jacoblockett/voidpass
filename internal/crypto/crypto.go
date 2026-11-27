@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,9 +124,21 @@ func (k *StoreKeys) RowKey(lookupID [LookupIDSize]byte) [32]byte {
 	return out
 }
 
+// SiteTag computes a one-way 128-bit keyed tag for normalizedAddress stored
+// inside encrypted envelopes so site-first profile discovery works without
+// storing site addresses or correlating rows on disk.
+func (k *StoreKeys) SiteTag(normalizedAddress string) string {
+	mac := hmac.New(sha256.New, k.KLookup[:])
+	mac.Write([]byte("voidpass:sitetag:"))
+	mac.Write([]byte(normalizedAddress))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
 // EnvelopePayload holds optional encrypted per-site data stored inside each
-// row's fixed 1,040-byte envelope.
+// row's fixed 1,040-byte envelope. Plaintext site addresses are never stored.
 type EnvelopePayload struct {
+	SiteTag       string   `json:"st,omitempty"`
+	Profile       string   `json:"pr,omitempty"`
 	Rotated       bool     `json:"r,omitempty"`
 	Expires       string   `json:"e,omitempty"`
 	Username      string   `json:"u,omitempty"`

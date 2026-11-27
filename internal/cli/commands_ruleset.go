@@ -39,7 +39,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		name = strings.TrimSpace(fs.Arg(0))
 	} else {
 		var err error
-		name, err = a.Prompter.Input("Ruleset name", "legacy-bank", true)
+		name, err = a.Prompter.Input("What would you like to name this ruleset?", "legacy-bank", true)
 		if err != nil {
 			return err
 		}
@@ -96,14 +96,14 @@ func (a *App) cmdGetRuleset(args []string) error {
 		return err
 	}
 	if !exists || len(st.Rulesets) == 0 {
-		return fmt.Errorf("no custom rulesets found")
+		return noticef("no custom rulesets found")
 	}
 
 	var name string
 	if len(args) >= 1 {
 		name = strings.TrimSpace(args[0])
 	} else {
-		name, err = a.Prompter.Select("Select ruleset", sortedRulesetNames(st))
+		name, err = a.Prompter.Select("Which ruleset would you like to view?", sortedRulesetNames(st))
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (a *App) cmdGetRuleset(args []string) error {
 
 	r, ok := st.Rulesets[name]
 	if !ok {
-		return fmt.Errorf("ruleset %q not found", name)
+		return noticef("ruleset %q not found", name)
 	}
 
 	fmt.Fprintf(a.Stdout, "Ruleset: %s\n", name)
@@ -182,21 +182,21 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		return err
 	}
 	if !exists || len(st.Rulesets) == 0 {
-		return fmt.Errorf("no custom rulesets found")
+		return noticef("no custom rulesets found")
 	}
 
 	var name string
 	if fs.NArg() >= 1 {
 		name = strings.TrimSpace(fs.Arg(0))
 	} else {
-		name, err = a.Prompter.Select("Select ruleset to update", sortedRulesetNames(st))
+		name, err = a.Prompter.Select("Which ruleset would you like to update?", sortedRulesetNames(st))
 		if err != nil {
 			return err
 		}
 	}
 	existing, ok := st.Rulesets[name]
 	if !ok {
-		return fmt.Errorf("ruleset %q not found", name)
+		return noticef("ruleset %q not found", name)
 	}
 
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
@@ -254,7 +254,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	}
 
 	if !force {
-		masterPW, err := a.Prompter.MasterPassword("Master password")
+		masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 		if err != nil {
 			return err
 		}
@@ -271,7 +271,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 				return err
 			}
 			if !ok {
-				return fmt.Errorf("aborted: %d active site(s) reference %q (pass --force to update anyway)", refs, name)
+				return noticef("update canceled: %d active site(s) reference %q (pass --force to update anyway)", refs, name)
 			}
 		}
 	}
@@ -299,23 +299,23 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 		return err
 	}
 	if !exists || len(st.Rulesets) == 0 {
-		return fmt.Errorf("no custom rulesets found")
+		return noticef("no custom rulesets found")
 	}
 
 	var name string
 	if fs.NArg() >= 1 {
 		name = strings.TrimSpace(fs.Arg(0))
 	} else {
-		name, err = a.Prompter.Select("Select ruleset to delete", sortedRulesetNames(st))
+		name, err = a.Prompter.Select("Which ruleset would you like to delete?", sortedRulesetNames(st))
 		if err != nil {
 			return err
 		}
 	}
 	if _, ok := st.Rulesets[name]; !ok {
-		return fmt.Errorf("ruleset %q not found", name)
+		return noticef("ruleset %q not found", name)
 	}
 
-	masterPW, err := a.Prompter.MasterPassword("Master password")
+	masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 	if err != nil {
 		return err
 	}
@@ -326,7 +326,7 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 
 	refs := st.CountRealRulesetRefs(keys, name)
 	if refs > 0 && !force {
-		return fmt.Errorf("cannot delete ruleset %q: %d active site(s) still reference it (pass --force to revert them to default)", name, refs)
+		return noticef("cannot delete ruleset %q: %d active site(s) still reference it (pass --force to revert them to default)", name, refs)
 	}
 
 	cleared, err := st.ClearRealRulesetRefs(keys, name)
