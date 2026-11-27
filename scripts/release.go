@@ -6,6 +6,10 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,18 +22,19 @@ import (
 )
 
 type target struct {
-	goos   string
-	goarch string
-	ext    string
+	goos    string
+	goarch  string
+	binName string
+	format  string
 }
 
 var targets = []target{
-	{goos: "windows", goarch: "amd64", ext: ".exe"},
-	{goos: "windows", goarch: "arm64", ext: ".exe"},
-	{goos: "darwin", goarch: "amd64"},
-	{goos: "darwin", goarch: "arm64"},
-	{goos: "linux", goarch: "amd64"},
-	{goos: "linux", goarch: "arm64"},
+	{goos: "windows", goarch: "amd64", binName: "vp.exe", format: "zip"},
+	{goos: "windows", goarch: "arm64", binName: "vp.exe", format: "zip"},
+	{goos: "darwin", goarch: "amd64", binName: "vp", format: "tar.gz"},
+	{goos: "darwin", goarch: "arm64", binName: "vp", format: "tar.gz"},
+	{goos: "linux", goarch: "amd64", binName: "vp", format: "tar.gz"},
+	{goos: "linux", goarch: "arm64", binName: "vp", format: "tar.gz"},
 }
 
 var semverRe = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
@@ -66,16 +71,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	stageDir, err := os.MkdirTemp("", "vp-release-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Create temp dir: %v\n", err)
+		os.Exit(1)
+	}
+	defer os.RemoveAll(stageDir)
+
+	licenseBytes, err := os.ReadFile("LICENSE")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Read LICENSE: %v\n", err)
+		os.Exit(1)
+	}
+
 	ldflags := fmt.Sprintf("-s -w -X github.com/jacoblockett/voidpass/internal/cli.Version=%s", ver)
 	var checksumLines []string
 	var assetPaths []string
 
 	for _, t := range targets {
-		name := fmt.Sprintf("%s-%s%s", t.goos, t.goarch, t.ext)
-		outPath := filepath.Join(outDir, name)
-		fmt.Printf("Building %s...\n", name)
+		archiveName := fmt.Sprintf("vp_%s_%s_%s.%s", ver, t.goos, t.goarch, t.format)
+		archivePath := filepath.Join(outDir, archiveName)
+		binPath := filepath.Join(stageDir, fmt.Sprintf("%s-%s-%s", t.goos, t.goarch, t.binName))
 
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", outPath, "./cmd/vp")
+		fmt.Printf("Building %s...\n", archiveName)
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", binPath, "./cmd/vp")
 		cmd.Env = append(os.Environ(),
 			"CGO_ENABLED=0",
 			"GOOS="+t.goos,
@@ -84,17 +103,27 @@ func main() {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "Build %s failed: %v\n", name, err)
+			fmt.Fprintf(os.Stderr, "Build %s failed: %v\n", archiveName, err)
 			os.Exit(1)
 		}
 
-		sum, err := sha256File(outPath)
+		if t.format == "zip" {
+			err = writeZip(archivePath, t.binName, binPath, licenseBytes)
+		} else {
+			err = writeTarGz(archivePath, t.binName, binPath, licenseBytes)
+		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Hash %s failed: %v\n", name, err)
+			fmt.Fprintf(os.Stderr, "Package %s failed: %v\n", archiveName, err)
 			os.Exit(1)
 		}
-		checksumLines = append(checksumLines, fmt.Sprintf("%s  %s", sum, name))
-		assetPaths = append(assetPaths, filepath.ToSlash(outPath))
+
+		sum, err := sha256File(archivePath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Hash %s failed: %v\n", archiveName, err)
+			os.Exit(1)
+		}
+		checksumLines = append(checksumLines, fmt.Sprintf("%s  %s", sum, archiveName))
+		assetPaths = append(assetPaths, filepath.ToSlash(archivePath))
 	}
 
 	checksumPath := filepath.Join(outDir, "checksums.txt")
@@ -104,12 +133,108 @@ func main() {
 	}
 	assetPaths = append(assetPaths, filepath.ToSlash(checksumPath))
 
+	for _, script := range []struct {
+		src      string
+		dst      string
+		forceLF  bool
+	}{
+		{src: filepath.Join("scripts", "install.sh"), dst: filepath.Join(outDir, "install.sh"), forceLF: true},
+		{src: filepath.Join("scripts", "install.ps1"), dst: filepath.Join(outDir, "install.ps1"), forceLF: false},
+	} {
+		data, err := os.ReadFile(script.src)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Read %s: %v\n", script.src, err)
+			os.Exit(1)
+		}
+		if script.forceLF {
+			data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		}
+		if err := os.WriteFile(script.dst, data, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "Write %s: %v\n", script.dst, err)
+			os.Exit(1)
+		}
+		assetPaths = append(assetPaths, filepath.ToSlash(script.dst))
+	}
+
 	fmt.Printf("\nBuilt VoidPass %s release artifacts in %s:\n", tag, filepath.ToSlash(outDir))
 	for _, line := range checksumLines {
 		fmt.Println(" ", line)
 	}
+	fmt.Println("  install.sh")
+	fmt.Println("  install.ps1")
 	fmt.Printf("\nPublish to GitHub with:\n  gh release create %s %s --title \"VoidPass %s\" --generate-notes\n",
 		tag, strings.Join(assetPaths, " "), tag)
+}
+
+func writeZip(archivePath, binName, binPath string, licenseBytes []byte) error {
+	out, err := os.Create(archivePath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	zw := zip.NewWriter(out)
+
+	binData, err := os.ReadFile(binPath)
+	if err != nil {
+		return err
+	}
+	if err := addZipEntry(zw, binName, binData); err != nil {
+		return err
+	}
+	if err := addZipEntry(zw, "LICENSE", licenseBytes); err != nil {
+		return err
+	}
+	return zw.Close()
+}
+
+func addZipEntry(zw *zip.Writer, name string, data []byte) error {
+	hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
+}
+
+func writeTarGz(archivePath, binName, binPath string, licenseBytes []byte) error {
+	out, err := os.Create(archivePath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	gw := gzip.NewWriter(out)
+	tw := tar.NewWriter(gw)
+
+	binData, err := os.ReadFile(binPath)
+	if err != nil {
+		return err
+	}
+	if err := addTarEntry(tw, binName, binData, 0o755); err != nil {
+		return err
+	}
+	if err := addTarEntry(tw, "LICENSE", licenseBytes, 0o644); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return gw.Close()
+}
+
+func addTarEntry(tw *tar.Writer, name string, data []byte, mode int64) error {
+	hdr := &tar.Header{
+		Name: name,
+		Mode: mode,
+		Size: int64(len(data)),
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	_, err := tw.Write(data)
+	return err
 }
 
 func sha256File(path string) (string, error) {

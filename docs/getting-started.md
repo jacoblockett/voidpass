@@ -2,6 +2,26 @@
 
 [Back to User Guide](README.md)
 
+## Installation
+
+Install the latest release with a single command (no admin or root privileges required):
+
+**macOS & Linux:**
+
+```sh
+curl -fsSL https://github.com/jacoblockett/voidpass/releases/latest/download/install.sh | sh
+```
+
+**Windows (PowerShell 5.1 and 7+):**
+
+```powershell
+irm https://github.com/jacoblockett/voidpass/releases/latest/download/install.ps1 | iex
+```
+
+Both installers verify the downloaded archive's SHA-256 digest against `checksums.txt` before extracting `vp`. To pin a version or change the destination folder, set `VP_VERSION` (for example, `v1.0.0`) or `VP_INSTALL_DIR` (`$HOME/.local/bin` on Unix, `%LOCALAPPDATA%\Programs\vp` on Windows). To upgrade later, re-run the same command.
+
+You can also download `.tar.gz` / `.zip` archives directly from [GitHub Releases](https://github.com/jacoblockett/voidpass/releases) or install with Go (`go install github.com/jacoblockett/voidpass/cmd/vp@latest`).
+
 ## Stateless vs. Local State
 
 - **Stateless (default):** Running `vp example.com` (or `vp example.com admin`) prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.

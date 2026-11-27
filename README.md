@@ -17,9 +17,31 @@ It derives passwords on the fly from your master password, site address, and opt
 
 ## Install
 
-### Prebuilt Binary
+### macOS & Linux
 
-Download the binary for Linux, macOS, or Windows from [Releases](https://github.com/jacoblockett/voidpass/releases) and add `vp` to your `PATH`.
+```sh
+curl -fsSL https://github.com/jacoblockett/voidpass/releases/latest/download/install.sh | sh
+```
+
+Installs `vp` to `$HOME/.local/bin/vp` after verifying the archive against `checksums.txt`.
+
+- Pin a specific version: `VP_VERSION=v1.0.0 curl -fsSL https://github.com/jacoblockett/voidpass/releases/latest/download/install.sh | sh` (or pipe to `sh -s -- --version v1.0.0`).
+- Change the install directory: set `VP_INSTALL_DIR` (for example, `VP_INSTALL_DIR=/usr/local/bin`).
+
+### Windows (PowerShell 5.1 and 7+)
+
+```powershell
+irm https://github.com/jacoblockett/voidpass/releases/latest/download/install.ps1 | iex
+```
+
+Installs `vp.exe` to `%LOCALAPPDATA%\Programs\vp` after verifying the archive against `checksums.txt`, and adds it to your User `PATH`.
+
+- Pin a specific version: `$env:VP_VERSION="v1.0.0"; irm https://github.com/jacoblockett/voidpass/releases/latest/download/install.ps1 | iex`
+- Change the install directory: set `$env:VP_INSTALL_DIR` before running the command.
+
+### Manual Archive
+
+Download the `.tar.gz` or `.zip` archive for your OS and architecture from [Releases](https://github.com/jacoblockett/voidpass/releases), verify it against `checksums.txt`, and extract `vp` (or `vp.exe`) into a directory on your `PATH`.
 
 ### With Go
 
