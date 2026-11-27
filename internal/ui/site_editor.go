@@ -27,6 +27,7 @@ type siteMenuModel struct {
 	theme       *huh.Theme
 	help        help.Model
 	showBack    bool
+	errMsg      string
 	selectedKey string
 	clearedKey  string
 	wentBack    bool
@@ -34,7 +35,7 @@ type siteMenuModel struct {
 	done        bool
 }
 
-func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool) *siteMenuModel {
+func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool, errMsg string) *siteMenuModel {
 	items := buildSiteMenuItems(state, rulesetNames)
 	theme := huh.ThemeCharm()
 	h := help.New()
@@ -57,11 +58,18 @@ func newSiteMenuModel(siteLabel string, state SitePromptInput, rulesetNames []st
 		theme:    theme,
 		help:     h,
 		showBack: allowBack,
+		errMsg:   errMsg,
 	}
 }
 
 func buildSiteMenuItems(state SitePromptInput, rulesetNames []string) []siteMenuItem {
-	items := make([]siteMenuItem, 0, 10)
+	items := make([]siteMenuItem, 0, 11)
+
+	items = append(items,
+		siteMenuItem{key: "name", label: "Name", hint: state.Name},
+		siteMenuItem{key: "username", label: "Username", hint: state.Username},
+		siteMenuItem{key: "email", label: "Email", hint: state.Email},
+	)
 
 	if len(rulesetNames) == 0 {
 		items = append(items, siteMenuItem{
@@ -71,14 +79,10 @@ func buildSiteMenuItems(state SitePromptInput, rulesetNames []string) []siteMenu
 			disabled: true,
 		})
 	} else {
-		rsHint := "system default"
-		if state.Ruleset != "" {
-			rsHint = state.Ruleset
-		}
 		items = append(items, siteMenuItem{
 			key:   "ruleset",
 			label: "Ruleset",
-			hint:  rsHint,
+			hint:  state.Ruleset,
 		})
 	}
 
@@ -86,15 +90,11 @@ func buildSiteMenuItems(state SitePromptInput, rulesetNames []string) []siteMenu
 	if state.Expires != "" {
 		if sp, err := duration.Parse(state.Expires); err == nil {
 			expHint = sp.LongString()
-		} else {
-			expHint = state.Expires
 		}
 	}
 
 	items = append(items,
 		siteMenuItem{key: "expires", label: "Expiration interval", hint: expHint},
-		siteMenuItem{key: "username", label: "Username", hint: state.Username},
-		siteMenuItem{key: "email", label: "Email", hint: state.Email},
 		siteMenuItem{key: "password", label: "Password", hint: passwordHint(state.SavedPassword)},
 		siteMenuItem{key: "note", label: "Notes", hint: truncateHint(state.Note, 16)},
 		siteMenuItem{key: "recovery", label: "2FA recovery codes", hint: truncateHint(strings.Join(state.RecoveryCodes, ", "), 16)},
@@ -221,6 +221,9 @@ func (m *siteMenuModel) View() string {
 	}
 
 	body := styles.Base.Render(strings.TrimRight(b.String(), "\n"))
+	if m.errMsg != "" {
+		body += "\n\n" + errTextStyle.Render(m.errMsg)
+	}
 
 	binds := []key.Binding{
 		key.NewBinding(key.WithKeys("up"), key.WithHelp("↑", "up")),
@@ -235,8 +238,8 @@ func (m *siteMenuModel) View() string {
 	return body + "\n\n" + m.help.ShortHelpView(binds)
 }
 
-func runSiteMenu(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool) (selected, cleared string, err error) {
-	m := newSiteMenuModel(siteLabel, state, rulesetNames, startKey, allowBack)
+func runSiteMenu(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool, errMsg string) (selected, cleared string, err error) {
+	m := newSiteMenuModel(siteLabel, state, rulesetNames, startKey, allowBack, errMsg)
 	finalModel, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run()
 	if err != nil {
 		return "", "", err

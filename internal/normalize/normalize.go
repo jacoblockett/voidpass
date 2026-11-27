@@ -2,13 +2,15 @@ package normalize
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"path"
 	"strings"
 )
 
 // Address normalizes any raw site address or URL into a deterministic canonical
-// key using VoidPass's 5-step pipeline:
+// key using VoidPass's 5-step pipeline and validates that the host is a valid
+// domain name, IP address, or localhost:
 //  1. Trim whitespace; prepend "https://" if "://" is absent.
 //  2. Lowercase host, strip default ports (:80, :443), strip leading "www." only.
 //  3. Discard query strings and fragments.
@@ -19,6 +21,9 @@ func Address(raw string) (string, error) {
 	if s == "" {
 		return "", fmt.Errorf("address cannot be empty")
 	}
+	if strings.ContainsAny(s, " \t\r\n") {
+		return "", fmt.Errorf("invalid site address %q", raw)
+	}
 
 	parseInput := s
 	if !strings.Contains(parseInput, "://") {
@@ -27,16 +32,16 @@ func Address(raw string) (string, error) {
 
 	u, err := url.Parse(parseInput)
 	if err != nil {
-		return "", fmt.Errorf("invalid address %q: %w", raw, err)
+		return "", fmt.Errorf("invalid site address %q: %w", raw, err)
 	}
 
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
-		return "", fmt.Errorf("invalid address %q: missing host", raw)
+		return "", fmt.Errorf("invalid site address %q", raw)
 	}
 	host = strings.TrimPrefix(host, "www.")
-	if host == "" {
-		return "", fmt.Errorf("invalid address %q: empty host after stripping www.", raw)
+	if host == "" || !isValidHost(host) {
+		return "", fmt.Errorf("invalid site address %q", raw)
 	}
 
 	port := u.Port()
@@ -63,53 +68,139 @@ func Address(raw string) (string, error) {
 	return host + p, nil
 }
 
-// Account trims surrounding whitespace from a username or email identifier while
-// preserving case sensitivity.
+func isValidHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	if len(host) > 253 || !strings.Contains(host, ".") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, lbl := range labels {
+		if len(lbl) == 0 || len(lbl) > 63 {
+			return false
+		}
+		if lbl[0] == '-' || lbl[len(lbl)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(lbl); i++ {
+			c := lbl[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 {
+		return false
+	}
+	if strings.HasPrefix(tld, "xn--") {
+		return len(tld) > 4
+	}
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// Account trims surrounding whitespace from a profile name, username, or email
+// while preserving case sensitivity.
 func Account(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-// AccountSeed returns the active account derivation seed using VoidPass's
-// priority rule: Username if set, otherwise Email, otherwise empty.
-func AccountSeed(username, email string) string {
+// CredentialSeed returns the deterministic credential seed from username and
+// email only (site profile Name is a display label and never enters password
+// derivation). When both username and email are set, both are included so
+// distinct combinations produce distinct passwords.
+func CredentialSeed(username, email string) string {
+	u := Account(username)
+	m := Account(email)
+	switch {
+	case u != "" && m != "":
+		return u + "\x00" + m
+	case u != "":
+		return u
+	default:
+		return m
+	}
+}
+
+// Key joins a normalized site address and optional credential seed into the
+// canonical key used for deterministic password derivation.
+func Key(normalizedAddr, credSeed string) string {
+	if credSeed == "" {
+		return normalizedAddr
+	}
+	return normalizedAddr + "\x00" + credSeed
+}
+
+// RowKey produces the unique blind-index key for a stored site profile.
+// Single-credential profiles (username only or email only, with no profile Name)
+// match Key() directly for O(1) CLI lookup; profiles with a Name or both
+// username and email get a collision-free composite key.
+func RowKey(normalizedAddr, name, username, email string) string {
+	n := Account(name)
+	u := Account(username)
+	m := Account(email)
+	if n == "" && u != "" && m == "" {
+		return Key(normalizedAddr, u)
+	}
+	if n == "" && u == "" && m != "" {
+		return Key(normalizedAddr, m)
+	}
+	if n == "" && u == "" && m == "" {
+		return normalizedAddr
+	}
+	return normalizedAddr + "\x00n:" + n + "\x00u:" + u + "\x00m:" + m
+}
+
+// PrimaryIdentifier returns the highest-priority non-empty identifier in the
+// hierarchy: Name, then Username, then Email.
+func PrimaryIdentifier(name, username, email string) string {
+	if n := Account(name); n != "" {
+		return n
+	}
 	if u := Account(username); u != "" {
 		return u
 	}
 	return Account(email)
 }
 
-// Key joins a normalized site address and optional case-sensitive account seed
-// into the canonical key used for blind indexing and deterministic derivation.
-// When account is empty, Key returns normalizedAddr unchanged.
-func Key(normalizedAddr, account string) string {
-	a := Account(account)
-	if a == "" {
-		return normalizedAddr
+// ProfileLabel formats a site profile using the hierarchy Name, then Username,
+// then Email, with any remaining set fields comma-delimited in parentheses.
+func ProfileLabel(name, username, email string) string {
+	parts := make([]string, 0, 3)
+	if n := Account(name); n != "" {
+		parts = append(parts, n)
 	}
-	return normalizedAddr + "\x00" + a
-}
-
-// AccountLabel formats username/email for account pickers.
-func AccountLabel(username, email string) string {
-	u := Account(username)
-	m := Account(email)
-	switch {
-	case u != "" && m != "":
-		return u + " (" + m + ")"
-	case u != "":
-		return u
-	case m != "":
-		return m
+	if u := Account(username); u != "" {
+		parts = append(parts, u)
+	}
+	if m := Account(email); m != "" {
+		parts = append(parts, m)
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
 	default:
-		return "Unnamed account"
+		return parts[0] + " (" + strings.Join(parts[1:], ", ") + ")"
 	}
 }
 
-// DisplayLabel formats a site address and optional account identifier for output.
-func DisplayLabel(normalizedAddr, account string) string {
-	a := Account(account)
-	if a == "" {
+// DisplayLabel formats a site address and optional primary identifier for
+// status messages such as clipboard copy notices.
+func DisplayLabel(normalizedAddr, primary string) string {
+	p := Account(primary)
+	if p == "" {
 		return normalizedAddr
 	}
-	return normalizedAddr + " (" + a + ")"
+	return normalizedAddr + " (" + p + ")"
 }

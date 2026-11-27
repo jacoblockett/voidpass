@@ -90,7 +90,7 @@ func (a *App) cmdExport(args []string) error {
 	if err := os.WriteFile(outFile, data, 0o600); err != nil {
 		return fmt.Errorf("write export file: %w", err)
 	}
-	fmt.Fprintf(a.Stderr, "Exported store to %s (%d bytes).\n", outFile, len(data))
+	fmt.Fprintf(a.Stderr, "Exported store to %s.\n", outFile)
 	return nil
 }
 

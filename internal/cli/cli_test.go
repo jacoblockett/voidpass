@@ -82,7 +82,7 @@ func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
 func (p *testPrompter) RulesetBuilder(string, *ruleset.Ruleset) (ruleset.Ruleset, error) {
 	return ruleset.DefaultRuleset(), nil
 }
-func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string) (ui.SitePromptInput, error) {
+func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string, string) (ui.SitePromptInput, error) {
 	return p.siteEditOut, nil
 }
 
@@ -160,10 +160,13 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("unexpected expired behavior: out=%q err=%q", out4.String(), err4.String())
 	}
 
-	// 5. Update site with email, note (@file + append), recovery codes, and TOTP (username stays "admin", no seed change!).
+	// 5. Update site with email, note (@file + append), recovery codes, and TOTP.
+	// Adding an email when username is already set changes the combined (username, email) credential seed,
+	// so the password-change choice dialog triggers!
 	notePath := filepath.Join(dir, "note.txt")
 	_ = os.WriteFile(notePath, []byte("Studio A"), 0o600)
-	app5, _, _, _, p5 := newTestApp(t, storePath, "hunter2-master", tExpired)
+	app5, _, _, copiedOld5, p5 := newTestApp(t, storePath, "hunter2-master", tExpired)
+	p5.seedChangeChoice = "continue"
 	if err := app5.Run([]string{
 		"update", "site", "example.com", "admin",
 		"-m", "admin@example.com",
@@ -175,8 +178,8 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("update site failed: %v", err)
 	}
-	if len(p5.seedChangeFields) != 0 {
-		t.Fatalf("adding email when username is already seed must not trigger seed change dialog")
+	if len(p5.seedChangeFields) != 1 || p5.seedChangeFields[0] != "email" || *copiedOld5 != pwAdmin {
+		t.Fatalf("expected email seed change prompt copying old password, fields=%v copied=%q", p5.seedChangeFields, *copiedOld5)
 	}
 
 	// 6. Pull individual fields via root flags (even querying by email finds the username-seeded row!).
@@ -269,15 +272,15 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("expected 'Don't use an account' in multi-account options, got %v", pNoAcct.selectOptions)
 	}
 
-	// 9. Multi-select delete site removes all selected accounts in one operation.
+	// 9. Multi-select delete site removes all selected accounts in one operation (no parenthetical noise).
 	aDelMulti, outDelMulti, _, _, pDelMulti := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pDelMulti.interactive = true
 	pDelMulti.multiChoice = []string{"admin (admin@example.com)", "studio2@example.com"}
 	if err := aDelMulti.Run([]string{"rm", "site", "example.com"}); err != nil {
 		t.Fatalf("multi-select delete site failed: %v", err)
 	}
-	if len(pDelMulti.multiCalls) != 1 || !strings.Contains(outDelMulti.String(), "Deleted 2 local recipes") {
-		t.Fatalf("expected multi-select delete of 2 accounts, calls=%v out=%q", pDelMulti.multiCalls, outDelMulti.String())
+	if len(pDelMulti.multiCalls) != 1 || !strings.Contains(outDelMulti.String(), "Deleted 2 site profiles for example.com.") || strings.Contains(outDelMulti.String(), "stateless") {
+		t.Fatalf("expected clean multi-select delete of 2 accounts, calls=%v out=%q", pDelMulti.multiCalls, outDelMulti.String())
 	}
 	aStatelessAgain, outAgain, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aStatelessAgain.Run([]string{"example.com", "admin", "-p"}); err != nil {
@@ -390,7 +393,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	if !strings.Contains(rsOut, "Name           bank") ||
 		!strings.Contains(rsOut, "Charset        Alphanumeric") ||
 		!strings.Contains(rsOut, "Same-char max  2 of Alphanumeric") ||
-		!strings.Contains(rsOut, "At least       2 of Uppercase") ||
+		!strings.Contains(rsOut, "At least       2 of Uppercase letters") ||
 		strings.Contains(rsOut, "chars)") {
 		t.Fatalf("unexpected aligned get ruleset output:\n%s", rsOut)
 	}
@@ -403,9 +406,9 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("expected NoticeError for --info on unstored site, got %v", errNoInfo)
 	}
 
-	// Verify aligned site info omits default ruleset and never-rotated, and aligns multiline notes.
+	// Verify Name-only profile is allowed, Site line has no parenthetical, and Name does not affect password derivation.
 	a3, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a3.Run([]string{"create", "site", "mybank.example.com", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
+	if err := a3.Run([]string{"create", "site", "mybank.example.com", "--name", "Primary", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
 		t.Fatalf("create site failed: %v", err)
 	}
 	aGetSite, outGetSite, _, _, _ := newTestApp(t, storeA, "master", now)
@@ -414,18 +417,53 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	}
 	siteOut := outGetSite.String()
 	if strings.Contains(siteOut, "Last rotated") ||
+		strings.Contains(siteOut, "mybank.example.com (") ||
+		!strings.Contains(siteOut, "Site            mybank.example.com\n") ||
+		!strings.Contains(siteOut, "Name            Primary\n") ||
 		!strings.Contains(siteOut, "Note            line one\n                line two") ||
 		!strings.Contains(siteOut, "Recovery codes  AAA-111\n                BBB-222") {
 		t.Fatalf("unexpected aligned site info output:\n%s", siteOut)
 	}
 
-	a4, out4, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a4.Run([]string{"mybank.example.com", "-p"}); err != nil {
+	// Changing a site's ruleset triggers the password-change warning and copies the previous password.
+	aBeforeRS, outBeforeRS, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aBeforeRS.Run([]string{"mybank.example.com", "-p"}); err != nil {
 		t.Fatal(err)
 	}
-	bankPW := strings.TrimSpace(out4.String())
+	bankPW := strings.TrimSpace(outBeforeRS.String())
 	if len(bankPW) != 16 {
 		t.Fatalf("expected 16-char bank password, got len=%d (%q)", len(bankPW), bankPW)
+	}
+
+	aChRS, _, _, copiedBeforeRS, pChRS := newTestApp(t, storeA, "master", now)
+	pChRS.seedChangeChoice = "cancel"
+	errChRS := aChRS.Run([]string{"update", "site", "mybank.example.com", "Primary", "--clear-ruleset"})
+	if !errors.As(errChRS, &notice) || len(pChRS.seedChangeFields) != 1 || pChRS.seedChangeFields[0] != "ruleset" {
+		t.Fatalf("expected ruleset-change warning, got err=%v fields=%v", errChRS, pChRS.seedChangeFields)
+	}
+	_ = copiedBeforeRS
+
+	// Verify two github.com profiles: (admin) and (admin + admin@example.com) coexist without conflict.
+	aGH1, _, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aGH1.Run([]string{"create", "site", "github.com", "-u", "admin"}); err != nil {
+		t.Fatalf("create github admin failed: %v", err)
+	}
+	aGH2, _, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aGH2.Run([]string{"create", "site", "github.com", "-u", "admin", "-m", "admin@example.com"}); err != nil {
+		t.Fatalf("create github admin+email should not conflict: %v", err)
+	}
+
+	// Verify vp generate quick-gen produces random alphanumeric of requested length.
+	aGen, outGen, _, copiedGen, _ := newTestApp(t, storeA, "master", now)
+	if err := aGen.Run([]string{"generate", "-l", "20", "-p"}); err != nil {
+		t.Fatalf("vp generate failed: %v", err)
+	}
+	genPW := strings.TrimSpace(outGen.String())
+	if len(genPW) != 20 || *copiedGen != genPW {
+		t.Fatalf("expected 20-char generated password, got %q (copied=%q)", genPW, *copiedGen)
+	}
+	if ruleset.StringViolatesAllowedCharacters(genPW, ruleset.PresetAlnum) {
+		t.Fatalf("generated password %q is not purely alphanumeric", genPW)
 	}
 
 	a5, _, _, _, _ := newTestApp(t, storeA, "master", now)

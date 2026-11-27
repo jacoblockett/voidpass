@@ -672,11 +672,11 @@ func TestHighScaleAndDeterminism(t *testing.T) {
 		}
 
 		// Preset recognition via sorted runes (order-independent and deduped).
-		if name, ok := PresetName("987654321000"); !ok || name != "Numeric" {
-			t.Fatalf("expected Numeric preset match, got %q (%v)", name, ok)
+		if name, ok := PresetName("987654321000"); !ok || name != "Numbers" {
+			t.Fatalf("expected Numbers preset match, got %q (%v)", name, ok)
 		}
-		if name, ok := PresetName("zyxwvutsrqponmlkjihgfedcba"); !ok || name != "Lowercase" {
-			t.Fatalf("expected Lowercase preset match, got %q (%v)", name, ok)
+		if name, ok := PresetName("zyxwvutsrqponmlkjihgfedcba"); !ok || name != "Lowercase letters" {
+			t.Fatalf("expected Lowercase letters preset match, got %q (%v)", name, ok)
 		}
 		if got := DisplayCharset("!@#"); got != "!@#" {
 			t.Fatalf("expected custom charset literal '!@#', got %q", got)

@@ -9,10 +9,10 @@ import (
 )
 
 func TestSiteMenuCarouselWrapAround(t *testing.T) {
-	// With 0 custom rulesets, Ruleset (idx 0) and divider (idx 8) are disabled.
-	m := newSiteMenuModel("example.com", SitePromptInput{}, nil, "", true)
-	if m.items[m.cursor].key != "expires" {
-		t.Fatalf("expected initial cursor on expires, got %q", m.items[m.cursor].key)
+	// With 0 custom rulesets, Name is idx 0, Ruleset (idx 3) and divider are disabled.
+	m := newSiteMenuModel("example.com", SitePromptInput{}, nil, "", true, "")
+	if m.items[m.cursor].key != "name" {
+		t.Fatalf("expected initial cursor on name, got %q", m.items[m.cursor].key)
 	}
 
 	// Pressing Up from first enabled item wraps around to Save.
@@ -21,16 +21,18 @@ func TestSiteMenuCarouselWrapAround(t *testing.T) {
 		t.Fatalf("expected Up from top to wrap to save, got %q", m.items[m.cursor].key)
 	}
 
-	// Pressing Down from Save wraps back to expires (skipping disabled Ruleset).
+	// Pressing Down from Save wraps back to name.
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if m.items[m.cursor].key != "expires" {
-		t.Fatalf("expected Down from save to wrap to expires, got %q", m.items[m.cursor].key)
+	if m.items[m.cursor].key != "name" {
+		t.Fatalf("expected Down from save to wrap to name, got %q", m.items[m.cursor].key)
 	}
 
-	// With custom rulesets available, Save wraps to ruleset and ruleset wraps to Save.
-	mWithRS := newSiteMenuModel("example.com", SitePromptInput{}, []string{"bank"}, "", false)
-	if mWithRS.items[mWithRS.cursor].key != "ruleset" {
-		t.Fatalf("expected initial cursor on ruleset, got %q", mWithRS.items[mWithRS.cursor].key)
+	// With custom rulesets available, default Ruleset must have empty hint (never "default").
+	mWithRS := newSiteMenuModel("example.com", SitePromptInput{}, []string{"bank"}, "", false, "")
+	for _, it := range mWithRS.items {
+		if it.key == "ruleset" && it.hint != "" {
+			t.Fatalf("expected empty hint for default ruleset, got %q", it.hint)
+		}
 	}
 	// When allowBack is false, Shift+Tab must NOT exit or abort the menu.
 	mWithRS.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
@@ -39,11 +41,11 @@ func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	}
 	mWithRS.Update(tea.KeyMsg{Type: tea.KeyUp})
 	if mWithRS.items[mWithRS.cursor].key != "save" {
-		t.Fatalf("expected Up from ruleset to wrap to save, got %q", mWithRS.items[mWithRS.cursor].key)
+		t.Fatalf("expected Up from top to wrap to save, got %q", mWithRS.items[mWithRS.cursor].key)
 	}
 	mWithRS.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if mWithRS.items[mWithRS.cursor].key != "ruleset" {
-		t.Fatalf("expected Down from save to wrap to ruleset, got %q", mWithRS.items[mWithRS.cursor].key)
+	if mWithRS.items[mWithRS.cursor].key != "name" {
+		t.Fatalf("expected Down from save to wrap to name, got %q", mWithRS.items[mWithRS.cursor].key)
 	}
 }
 

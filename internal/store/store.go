@@ -306,15 +306,9 @@ func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress str
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
-		si := normalize.AccountSeed(matches[i].Payload.Username, matches[i].Payload.Email)
-		sj := normalize.AccountSeed(matches[j].Payload.Username, matches[j].Payload.Email)
-		if si == "" && sj != "" {
-			return true
-		}
-		if si != "" && sj == "" {
-			return false
-		}
-		return si < sj
+		li := normalize.ProfileLabel(matches[i].Payload.Name, matches[i].Payload.Username, matches[i].Payload.Email)
+		lj := normalize.ProfileLabel(matches[j].Payload.Name, matches[j].Payload.Username, matches[j].Payload.Email)
+		return li < lj
 	})
 	return matches
 }

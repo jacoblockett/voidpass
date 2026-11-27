@@ -37,13 +37,14 @@ type Prompter interface {
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
 	MultiSelect(title string, options []string) ([]string, error)
-	SeedChangeChoice(changedField string) (string, error)
+	SeedChangeChoice(changedSummary string) (string, error)
 	RulesetBuilder(name string, initial *ruleset.Ruleset) (ruleset.Ruleset, error)
-	SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string) (SitePromptInput, error)
+	SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string, initialErr string) (SitePromptInput, error)
 }
 
 // SitePromptInput holds values gathered interactively for creating or updating a site.
 type SitePromptInput struct {
+	Name          string
 	Ruleset       string
 	Expires       string
 	Username      string
@@ -242,16 +243,16 @@ func (p *HuhPrompter) MultiSelect(title string, options []string) ([]string, err
 	return chosen, nil
 }
 
-// SeedChangeChoice prompts the user when editing Username or Email changes the
-// active derivation seed for an existing derived site.
+// SeedChangeChoice prompts the user when editing a site profile changes
+// anything that can affect password generation (credentials or bound ruleset).
 // Returns "save", "continue", or "cancel".
-func (p *HuhPrompter) SeedChangeChoice(changedField string) (string, error) {
+func (p *HuhPrompter) SeedChangeChoice(changedSummary string) (string, error) {
 	if !p.IsInteractive() {
 		return "cancel", nil
 	}
 	var choice string
 	sel := huh.NewSelect[string]().
-		Title(fmt.Sprintf("Updating the %s will result in a new password seed. In other words, the password generated for this site will be different from the one you currently use. Select what you would like to do:", changedField)).
+		Title(fmt.Sprintf("Updating the %s can change the password generated for this site. Select what you would like to do:", changedSummary)).
 		Options(
 			huh.NewOption("Save the current password to the site  "+warnStyle.Render("not recommended"), "save"),
 			huh.NewOption("Continue with the update, changing the password  "+hintStyle.Render("your previous password will be copied to your clipboard immediately"), "continue"),
@@ -266,23 +267,27 @@ func (p *HuhPrompter) SeedChangeChoice(changedField string) (string, error) {
 
 // SiteEditor presents the Option A huh-themed field-picker menu with inline
 // previews, truly unselectable divider/disabled Ruleset, and Delete-to-clear.
-func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string) (SitePromptInput, error) {
+func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string, initialErr string) (SitePromptInput, error) {
 	if !p.IsInteractive() {
 		return SitePromptInput{}, fmt.Errorf("interactive site editor requires a terminal")
 	}
 
 	state := initial
 	focusKey := ""
+	errMsg := initialErr
 
 	for {
-		selected, cleared, err := runSiteMenu(siteLabel, state, rulesetNames, focusKey, p.canBack)
+		selected, cleared, err := runSiteMenu(siteLabel, state, rulesetNames, focusKey, p.canBack, errMsg)
 		if err != nil {
 			return SitePromptInput{}, err
 		}
+		errMsg = ""
 
 		if cleared != "" {
 			focusKey = cleared
 			switch cleared {
+			case "name":
+				state.Name = ""
 			case "ruleset":
 				state.Ruleset = ""
 			case "expires":
@@ -306,11 +311,27 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 		focusKey = selected
 		switch selected {
 		case "save":
+			if strings.TrimSpace(state.Name) == "" && strings.TrimSpace(state.Username) == "" && strings.TrimSpace(state.Email) == "" {
+				errMsg = "Set at least a name, username, or email before saving."
+				focusKey = "name"
+				continue
+			}
 			return state, nil
+
+		case "name":
+			val := state.Name
+			err := p.editInput("What name would you like to give this site profile?", "", &val, nil)
+			if errors.Is(err, ErrBack) {
+				continue
+			}
+			if err != nil {
+				return SitePromptInput{}, err
+			}
+			state.Name = strings.TrimSpace(val)
 
 		case "ruleset":
 			rsOpts := make([]huh.Option[string], 0, len(rulesetNames)+1)
-			rsOpts = append(rsOpts, huh.NewOption("System default", ""))
+			rsOpts = append(rsOpts, huh.NewOption("None", ""))
 			for _, name := range rulesetNames {
 				rsOpts = append(rsOpts, huh.NewOption(name, name))
 			}

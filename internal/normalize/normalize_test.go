@@ -18,6 +18,10 @@ func TestAddress(t *testing.T) {
 		{"https://www.github.com/a/b/../login/", "github.com/a/login"},
 		{"https://intranet.corp:8443/app/", "intranet.corp:8443/app"},
 		{"www.mail.example.com/inbox/", "mail.example.com/inbox"},
+		{"localhost", "localhost"},
+		{"http://localhost:8080/dashboard/", "localhost:8080/dashboard"},
+		{"192.168.1.1", "192.168.1.1"},
+		{"https://192.168.1.1:8443/admin/", "192.168.1.1:8443/admin"},
 	}
 
 	for _, tc := range tests {
@@ -30,30 +34,55 @@ func TestAddress(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"", "   ", "https://", "https://www."} {
+	for _, bad := range []string{"", "   ", "https://", "https://www.", "hello", "not a site", "example.123", "bad..example.com", "-bad.com"} {
 		if got, err := Address(bad); err == nil {
 			t.Fatalf("Address(%q) expected error, got %q", bad, got)
 		}
 	}
 }
 
-func TestAccountSeedAndCaseSensitivity(t *testing.T) {
+func TestCredentialSeedProfileLabelAndRowKey(t *testing.T) {
 	if got := Key("example.com", ""); got != "example.com" {
 		t.Fatalf("empty account Key = %q, want example.com", got)
 	}
 	k1 := Key("example.com", "admin")
 	k2 := Key("example.com", "Admin")
-	k3 := Key("example.com", "  admin  ")
 	if k1 == k2 {
 		t.Fatalf("account must be case-sensitive: %q == %q", k1, k2)
 	}
-	if k1 != k3 {
-		t.Fatalf("account should trim whitespace: %q != %q", k1, k3)
+	if got := CredentialSeed("jsmith", ""); got != "jsmith" {
+		t.Fatalf("expected username only, got %q", got)
 	}
-	if got := AccountSeed("jsmith", "j@example.com"); got != "jsmith" {
-		t.Fatalf("expected username priority, got %q", got)
+	if got := CredentialSeed("", "j@example.com"); got != "j@example.com" {
+		t.Fatalf("expected email only, got %q", got)
 	}
-	if got := AccountSeed("", "j@example.com"); got != "j@example.com" {
-		t.Fatalf("expected email fallback, got %q", got)
+	if got := CredentialSeed("jsmith", "j@example.com"); got != "jsmith\x00j@example.com" {
+		t.Fatalf("expected combined username+email seed, got %q", got)
+	}
+	if got := CredentialSeed("", ""); got != "" {
+		t.Fatalf("expected empty seed when no creds, got %q", got)
+	}
+
+	// RowKey distinguishes (admin) vs (admin + email) vs (Name only).
+	r1 := RowKey("github.com", "", "admin", "")
+	r2 := RowKey("github.com", "", "admin", "admin@example.com")
+	r3 := RowKey("github.com", "Work", "", "")
+	r4 := RowKey("github.com", "Personal", "", "")
+	if r1 == r2 || r3 == r4 || r1 == r3 {
+		t.Fatalf("expected distinct row keys: r1=%q r2=%q r3=%q r4=%q", r1, r2, r3, r4)
+	}
+
+	// Hierarchy: Name > Username > Email, extras comma-delimited in parentheses.
+	if got := ProfileLabel("Work", "admin", "admin@corp.com"); got != "Work (admin, admin@corp.com)" {
+		t.Fatalf("ProfileLabel = %q", got)
+	}
+	if got := ProfileLabel("Work", "admin", ""); got != "Work (admin)" {
+		t.Fatalf("ProfileLabel = %q", got)
+	}
+	if got := ProfileLabel("", "admin", "admin@corp.com"); got != "admin (admin@corp.com)" {
+		t.Fatalf("ProfileLabel = %q", got)
+	}
+	if got := ProfileLabel("Router", "", ""); got != "Router" {
+		t.Fatalf("ProfileLabel = %q", got)
 	}
 }

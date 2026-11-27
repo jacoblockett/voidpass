@@ -17,9 +17,9 @@ vp zoom.us studio2@example.com
 ```
 
 - The account identifier is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
-- For stored sites, VoidPass uses `username` as the account seed when set, otherwise `email`. Each `(address, account)` pair gets its own independent recipe in `~/.voidpass/store`.
-- If you look up a site without specifying an account, VoidPass only asks which account to use when multiple accounts are stored for that site.
-- If you update a site's username or email in a way that changes its password seed, VoidPass warns you first and lets you either save the current password to the site, continue (copying the previous password to your clipboard immediately), or cancel.
+- For stored site profiles, at least one of `name`, `username`, or `email` must be set. Password derivation uses `username` and `email` (never `name`, which is a display label only).
+- If you look up a site without specifying an account, VoidPass only asks which profile to use when needed.
+- If you update anything that can affect password generation (username, email, or bound ruleset), VoidPass warns you first and lets you either save the current password to the site, continue (copying the previous password to your clipboard immediately), or cancel.
 
 ## Built-In Default Ruleset
 

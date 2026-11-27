@@ -41,6 +41,14 @@ vp example.com admin -t -p
 vp example.com admin --info
 ```
 
+## Quick Generation
+
+```text
+vp generate [-l <N>] [-p]              # alias: gen
+```
+
+Generates a random alphanumeric password without requiring a master password or local store. Copies to the clipboard by default (`-l` / `--length` defaults to `12`, `-p` / `--print` prints to `stdout`).
+
 ## Rulesets
 
 ```text
@@ -73,23 +81,26 @@ There is no `vp list sites` command because VoidPass never stores plaintext site
 
 | Flag | Short | Description |
 | --- | --- | --- |
+| `--name <label>` | | Display label for the site profile (never affects password generation). |
 | `--ruleset <name>` | `-r` | Bind a named ruleset to the site. |
 | `--expires <duration>` | `-e` | Set rotation interval (`14d`, `6w`, `2mo`, `1y`). |
-| `--username <text>` | `-u` | Store account username (used as the password seed when set). |
-| `--email <text>` | `-m` | Store account email address (used as the password seed when username is unset). |
+| `--username <text>` | `-u` | Store account username (seeded into password derivation). |
+| `--email <text>` | `-m` | Store account email address (seeded into password derivation). |
 | `--note <text>` | `-n` | Store or replace note (use `@path/to/file` to read from a file). |
 | `--recovery <codes>` | `-c` | Store 2FA recovery codes (comma-separated or repeatable). |
 | `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <address> [username|email] -t`). |
 | `--save-password` | | Save an existing password for this site (warns and prompts with masked input). Returned instead of deriving until rotated. |
 
+At least one of `--name`, `--username`, or `--email` must be set when saving a site profile.
+
 Extra flags on `update site`:
 
 - `--append-note <text>` / `--clear-note`
 - `--add-recovery <codes>` / `--clear-recovery`
-- `--clear-username` / `--clear-email` / `--clear-totp`
+- `--clear-name` / `--clear-username` / `--clear-email` / `--clear-totp`
 - `--clear-ruleset` / `--clear-expires` / `--clear-saved-password`
 
-If `update site` changes a derived site's active seed (username or email), VoidPass prompts you to save the current password, continue (copying the previous password to your clipboard immediately), or cancel.
+If `update site` changes anything that can affect password generation (username, email, or bound ruleset), VoidPass prompts you to save the current password, continue (copying the previous password to your clipboard immediately), or cancel.
 
 `delete site` overwrites the site row with chaff and reverts the site to stateless derivation.
 

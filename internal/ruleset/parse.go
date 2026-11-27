@@ -15,12 +15,12 @@ type presetEntry struct {
 }
 
 var sortedPresets = []presetEntry{
-	{name: "Alphanumeric + Symbols", canonical: normalizeSortedRunes(PresetAlnumSymbols)},
+	{name: "Alphanumeric + symbols", canonical: normalizeSortedRunes(PresetAlnumSymbols)},
 	{name: "Alphanumeric", canonical: normalizeSortedRunes(PresetAlnum)},
-	{name: "Alphabetic", canonical: normalizeSortedRunes(PresetAlpha)},
-	{name: "Uppercase", canonical: normalizeSortedRunes(PresetUpper)},
-	{name: "Lowercase", canonical: normalizeSortedRunes(PresetLower)},
-	{name: "Numeric", canonical: normalizeSortedRunes(PresetNumeric)},
+	{name: "Uppercase + Lowercase letters", canonical: normalizeSortedRunes(PresetAlpha)},
+	{name: "Uppercase letters", canonical: normalizeSortedRunes(PresetUpper)},
+	{name: "Lowercase letters", canonical: normalizeSortedRunes(PresetLower)},
+	{name: "Numbers", canonical: normalizeSortedRunes(PresetNumeric)},
 	{name: "Symbols", canonical: normalizeSortedRunes(PresetSymbols)},
 }
 

@@ -123,6 +123,8 @@ func (a *App) runInternal(args []string) error {
 		return a.cmdExport(args[1:])
 	case "import":
 		return a.cmdImport(args[1:])
+	case "generate", "gen":
+		return a.cmdGenerate(args[1:])
 	default:
 		return a.cmdDerive(args)
 	}
@@ -451,19 +453,19 @@ func (a *App) loadOrInitStore() (*store.Store, string, bool, error) {
 }
 
 func (a *App) printHelp() {
-	fmt.Fprintln(a.Stdout, `VoidPass (vp) - semi-stateless CLI password manager
+	fmt.Fprintln(a.Stdout, `VoidPass - semi-stateless CLI password manager
 
 Usage:
   vp <address> [username|email] [flags]
   vp <command> [args] [flags]
 
-Master password is always requested via masked prompt (or piped via stdin).
+Master password is always requested via masked prompt or piped via stdin.
 Run bare vp or omit required arguments for interactive prompts.
 
 Root Flags:
   -r, --ruleset <name>      Override ruleset for this derivation
       --rotate, --rot       Rotate salt (clears any saved password) and copy new password
-  -e, --expires <duration>  Set rotation interval (14d, 6w, 2mo, 1y)
+  -e, --expires <duration>  Set rotation interval (use suffixes d, w, mo, or y, e.g. 90d, 6w, 3mo, 1y)
   -u, --username            Retrieve stored username
   -m, --email               Retrieve stored email
   -n, --note                Retrieve stored note
@@ -473,18 +475,21 @@ Root Flags:
   -p, --print               Print output to stdout
       --store <path>        Override store path (default ~/.voidpass/store)
 
+Quick Generation:
+  vp generate [-l N] [-p]
+
 Ruleset Commands:
   vp create ruleset <name> [-l N] [-c preset|chars] [-s N:set]... [-a N:set]... [-x N:set]...
   vp get ruleset <name>
-  vp list rulesets          (alias: ls)
+  vp list rulesets
   vp update ruleset <name> [constraint flags...] [--force]
-  vp delete ruleset <name> [--force]  (alias: rm)
+  vp delete ruleset <name> [--force]
 
 Site Commands:
-  vp create site <address> [username|email] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
-  vp get site <address> [username|email]
-  vp update site <address> [username|email] [site flags...] [--append-note] [--clear-*]
-  vp delete site <address> [username|email]  (alias: rm)
+  vp create site <address> [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get site <address> [identifier]
+  vp update site <address> [identifier] [site flags...] [--append-note] [--clear-*]
+  vp delete site <address> [identifier]
 
 Portability:
   vp export [address...] [-o file] [--rulesets-only]

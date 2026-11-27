@@ -464,11 +464,8 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	if cleared > 0 {
-		fmt.Fprintf(a.Stdout, "Deleted ruleset %q (%d site(s) reverted to default ruleset).\n", name, cleared)
-	} else {
-		fmt.Fprintf(a.Stdout, "Deleted ruleset %q.\n", name)
-	}
+	_ = cleared
+	fmt.Fprintf(a.Stdout, "Deleted ruleset %q.\n", name)
 	return nil
 }
 

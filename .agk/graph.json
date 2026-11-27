@@ -4,14 +4,18 @@
     "address-normalization": {
       "id": "address-normalization",
       "title": "Address Normalization Pipeline",
-      "body": "Deterministic 5-step address normalizer in internal/normalize plus unified case-sensitive Username/Email account identity: (1) trim whitespace and prepend https:// if :// missing; (2) lowercase hostname, strip :80/:443, strip leading www. only (preserve other subdomains like admin.); (3) strip query strings and fragments; (4) path.Clean and trim trailing slash; (5) join host + path. Account identifier is whitespace-trimmed and case-sensitive (normalize.Account); AccountSeed selects Username if set, else Email, else empty. Canonical key (normalize.Key) is normalizedAddr when account is empty, or normalizedAddr + '\\x00' + account when set, used identically in both blind lookup_id and deterministic password derivation seed.",
+      "body": "Deterministic 5-step address normalizer in internal/normalize with strict host validation (valid domain with dot + TLD, IPv4/IPv6 via net.ParseIP, or localhost; rejects whitespace and bare words). Site profiles require at least one of Name, Username, or Email. CredentialSeed uses username and email only (combined when both set; Name is a display label only and NEVER enters password derivation). RowKey produces unique blind-index keys per (Name, Username, Email) tuple so profiles sharing a username with distinct emails or names never collide. ProfileLabel formats display hierarchy Name \u003e Username \u003e Email with supplementary identifiers comma-delimited in parentheses.",
       "keywords": [
         "account",
         "address",
         "case-sensitive",
         "domain",
         "email",
+        "host-validation",
+        "ip",
+        "localhost",
         "normalization",
+        "profile-label",
         "url",
         "username"
       ],
@@ -19,12 +23,12 @@
         "docs/getting-started.md",
         "internal/normalize/normalize.go"
       ],
-      "updated_at": "2026-11-27T04:55:07Z"
+      "updated_at": "2026-11-27T08:52:17Z"
     },
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts,site_editor,ruleset_editor}.go. Master password is NEVER accepted as a CLI argument. Site info (--info / get site) returns plain notice if unstored (no stateless info block), omits default ruleset and never-rotated, renames Rotated to Last rotated, keeps Expires countdown/overdue (no raw fallback), and auto-aligns all labels and multiline Note/Recovery values via writeAlignedKV. Ruleset info (get ruleset) uses aligned Name, Length, Charset (preset-recognized, no char count), Same-char max (omitted if unset), At least, At most (no Banned). list rulesets prints 'No custom rulesets stored.' if empty or plain names one per line. RulesetEditor (ruleset_editor.go) mirrors SiteEditor with unprefilled create state (Length, Charset, Constraints, divider, Save), carousel wrap-around, Del clearing, and structured constraint builder for ALC/AMC/SCM. MultiSelect deletes multiple accounts on delete site; backDepth + SetCanBack keep Shift+Tab active only when a prior step exists.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts,site_editor,ruleset_editor}.go. Root syntax: vp \u003caddress\u003e [identifier] [flags]; quick-gen utility: vp generate [-l N] [-p] (alias gen, default length 12 alphanumeric, no master password/store). Site info (--info / get site) shows bare normalized Site (no parenthetical suffix), optional Name row, plain notice if unstored, omits default ruleset and never-rotated, keeps Expires countdown/overdue, auto-aligned via writeAlignedKV. SiteEditor includes Name/Username/Email, hides default Ruleset hint, enforces \u003e=1 of Name/Username/Email, and loops back preserving edits on conflict errors. Any update affecting password generation (username, email, or bound ruleset) triggers the 3-choice password-change dialog. RulesetEditor uses unified preset labels (Alphanumeric + symbols, Alphanumeric, Uppercase + Lowercase letters, Uppercase letters, Lowercase letters, Numbers, Symbols, Custom character set) and a step-by-step live-sentence constraint builder starting on All allowed characters. Help omits alias call-outs and unnecessary parentheticals.",
       "keywords": [
         "account",
         "aligned-output",
@@ -35,12 +39,15 @@
         "del",
         "esc",
         "field-getters",
+        "generate",
         "huh",
         "info",
         "interactive",
+        "live-sentence",
         "multi-select",
         "no-em-dash",
         "ruleset-editor",
+        "ruleset-warning",
         "seed-change",
         "shift-tab",
         "site-editor",
@@ -56,7 +63,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T07:09:47Z"
+      "updated_at": "2026-11-27T08:52:17Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -255,13 +262,15 @@
     "site-data-management": {
       "id": "site-data-management",
       "title": "Site Data Management Commands \u0026 Flags",
-      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e [username|email] (alias rm; master password always prompted masked). Flags: -r/--ruleset, -e/--expires, -u/--username (seed priority 1), -m/--email (seed priority 2), -n/--note (@file), -c/--recovery (comma-separated/repeatable), -t/--totp, --save-password (warns, requires confirm, prompts masked, returns saved password on vp lookup instead of deriving until --rotate clears it). Update-only cleanup flags: --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. When update site changes a derived site's active seed, SeedChangeChoice prompts to save current password, continue (copying previous password to clipboard and moving row via ReplaceSiteKey), or cancel. Delete site overwrites blind row with fresh chaff.",
+      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e [identifier] (alias rm; master password always prompted masked). Flags: --name (display label only, never seeded), -r/--ruleset, -e/--expires, -u/--username (seeded), -m/--email (seeded), -n/--note (@file), -c/--recovery, -t/--totp, --save-password. At least one of --name, --username, or --email is required. Update-only cleanup flags: --clear-name, --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. Changing username, email, or bound ruleset on a derived site triggers SeedChangeChoice (save current password / continue \u0026 copy previous password / cancel). Delete site uses MultiSelect when multiple profiles exist.",
       "keywords": [
         "account",
         "chaff",
         "delete",
         "email",
         "flags",
+        "name",
+        "non-destructive",
         "notes",
         "recovery",
         "save-password",
@@ -273,7 +282,7 @@
       "refs": [
         "docs/commands.md"
       ],
-      "updated_at": "2026-11-27T04:55:07Z"
+      "updated_at": "2026-11-27T08:52:18Z"
     },
     "storage-obfuscation": {
       "id": "storage-obfuscation",

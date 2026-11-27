@@ -140,6 +140,7 @@ type EnvelopePayload struct {
 	SiteTag       string   `json:"st,omitempty"`
 	Rotated       bool     `json:"r,omitempty"`
 	Expires       string   `json:"e,omitempty"`
+	Name          string   `json:"nm,omitempty"`
 	Username      string   `json:"u,omitempty"`
 	Email         string   `json:"m,omitempty"`
 	Note          string   `json:"n,omitempty"`

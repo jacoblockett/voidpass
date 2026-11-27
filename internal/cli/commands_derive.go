@@ -18,90 +18,107 @@ import (
 
 const unnamedStatelessChoice = "Don't use an account"
 
-// resolveSiteSelection resolves a site row using either an explicit username/email
-// argument or site-first encrypted SiteTag discovery (prompting only when
-// multiple accounts exist for the site).
-func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, normAddr, explicitAccount string, allowUnnamedFallback bool) (string, *store.Row, crypto.EnvelopePayload, bool, error) {
+// resolveSiteSelection resolves a site row using either an explicit identifier
+// (name, username, or email) or site-first encrypted SiteTag discovery.
+// Returns (credSeed, primaryID, row, payload, found, err).
+func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, normAddr, explicitAccount string, allowUnnamedFallback bool) (string, string, *store.Row, crypto.EnvelopePayload, bool, error) {
 	if st == nil || keys == nil {
-		return explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
+		return explicitAccount, explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
 	}
 
 	if explicitAccount != "" {
+		// Scan all site profiles under normAddr via encrypted SiteTag so we catch
+		// matches by Name, Username, or Email (and handle duplicates like admin vs admin+email).
+		allMatches := st.FindSitesByAddress(keys, normAddr)
+		var filtered []store.SiteMatch
+		for _, m := range allMatches {
+			if m.Payload.Name == explicitAccount || m.Payload.Username == explicitAccount || m.Payload.Email == explicitAccount {
+				filtered = append(filtered, m)
+			}
+		}
+		if len(filtered) == 1 {
+			m := filtered[0]
+			r := m.Row
+			return normalize.CredentialSeed(m.Payload.Username, m.Payload.Email),
+				normalize.PrimaryIdentifier(m.Payload.Name, m.Payload.Username, m.Payload.Email),
+				&r, m.Payload, true, nil
+		}
+		if len(filtered) > 1 {
+			return a.pickFromMatches(normAddr, filtered, false)
+		}
+
+		// Legacy O(1) lookup fallback for rows written before SiteTag existed.
 		key := normalize.Key(normAddr, explicitAccount)
 		lid := keys.LookupID(key)
 		row, payload, found, err := st.ReadSite(keys, lid)
 		if err != nil {
 			if errors.Is(err, crypto.ErrEnvelopeAuth) {
-				return explicitAccount, nil, crypto.EnvelopePayload{}, true, fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normalize.DisplayLabel(normAddr, explicitAccount))
+				return explicitAccount, explicitAccount, nil, crypto.EnvelopePayload{}, true, fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normalize.DisplayLabel(normAddr, explicitAccount))
 			}
-			return explicitAccount, nil, crypto.EnvelopePayload{}, true, err
+			return explicitAccount, explicitAccount, nil, crypto.EnvelopePayload{}, true, err
 		}
 		if found {
-			seed := normalize.AccountSeed(payload.Username, payload.Email)
+			seed := normalize.CredentialSeed(payload.Username, payload.Email)
 			if seed == "" {
 				seed = explicitAccount
 			}
-			return seed, row, payload, true, nil
-		}
-
-		// Secondary lookup via encrypted SiteTag so passing email still matches a
-		// site keyed by username (and vice versa).
-		for _, m := range st.FindSitesByAddress(keys, normAddr) {
-			if m.Payload.Username == explicitAccount || m.Payload.Email == explicitAccount {
-				r := m.Row
-				return normalize.AccountSeed(m.Payload.Username, m.Payload.Email), &r, m.Payload, true, nil
+			primary := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
+			if primary == "" {
+				primary = explicitAccount
 			}
+			return seed, primary, row, payload, true, nil
 		}
-		return explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
+		return explicitAccount, explicitAccount, nil, crypto.EnvelopePayload{}, false, nil
 	}
 
 	matches := st.FindSitesByAddress(keys, normAddr)
 	if len(matches) == 0 {
-		return "", nil, crypto.EnvelopePayload{}, false, nil
+		return "", "", nil, crypto.EnvelopePayload{}, false, nil
 	}
 
 	if len(matches) == 1 {
 		m := matches[0]
-		seed := normalize.AccountSeed(m.Payload.Username, m.Payload.Email)
-		if seed == "" || !allowUnnamedFallback || !a.Prompter.IsInteractive() {
+		seed := normalize.CredentialSeed(m.Payload.Username, m.Payload.Email)
+		primary := normalize.PrimaryIdentifier(m.Payload.Name, m.Payload.Username, m.Payload.Email)
+		if (seed == "" && primary == "") || !allowUnnamedFallback || !a.Prompter.IsInteractive() {
 			row := m.Row
-			return seed, &row, m.Payload, true, nil
+			return seed, primary, &row, m.Payload, true, nil
 		}
-		acctLabel := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
+		acctLabel := normalize.ProfileLabel(m.Payload.Name, m.Payload.Username, m.Payload.Email)
 		choice, err := a.Prompter.Select(
 			fmt.Sprintf("Found account %q for %s. Which account would you like to use?", acctLabel, normAddr),
 			[]string{acctLabel, unnamedStatelessChoice},
 		)
 		if err != nil {
-			return "", nil, crypto.EnvelopePayload{}, false, err
+			return "", "", nil, crypto.EnvelopePayload{}, false, err
 		}
 		if choice == unnamedStatelessChoice {
-			return "", nil, crypto.EnvelopePayload{}, false, nil
+			return "", "", nil, crypto.EnvelopePayload{}, false, nil
 		}
 		row := m.Row
-		return seed, &row, m.Payload, true, nil
+		return seed, primary, &row, m.Payload, true, nil
 	}
 
+	return a.pickFromMatches(normAddr, matches, allowUnnamedFallback)
+}
+
+func (a *App) pickFromMatches(normAddr string, matches []store.SiteMatch, allowUnnamedFallback bool) (string, string, *store.Row, crypto.EnvelopePayload, bool, error) {
 	if !a.Prompter.IsInteractive() {
 		names := make([]string, len(matches))
 		for i, m := range matches {
-			names[i] = normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
+			names[i] = normalize.ProfileLabel(m.Payload.Name, m.Payload.Username, m.Payload.Email)
 		}
-		return "", nil, crypto.EnvelopePayload{}, false, noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
+		return "", "", nil, crypto.EnvelopePayload{}, false, noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
 	}
 
 	options := make([]string, 0, len(matches)+1)
 	byOption := make(map[string]store.SiteMatch, len(matches))
-	hasUnnamed := false
 	for _, m := range matches {
-		if normalize.AccountSeed(m.Payload.Username, m.Payload.Email) == "" {
-			hasUnnamed = true
-		}
-		opt := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
+		opt := normalize.ProfileLabel(m.Payload.Name, m.Payload.Username, m.Payload.Email)
 		options = append(options, opt)
 		byOption[opt] = m
 	}
-	if allowUnnamedFallback && !hasUnnamed {
+	if allowUnnamedFallback {
 		options = append(options, unnamedStatelessChoice)
 	}
 
@@ -110,17 +127,19 @@ func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, norm
 		options,
 	)
 	if err != nil {
-		return "", nil, crypto.EnvelopePayload{}, false, err
+		return "", "", nil, crypto.EnvelopePayload{}, false, err
 	}
 	if choice == unnamedStatelessChoice {
-		return "", nil, crypto.EnvelopePayload{}, false, nil
+		return "", "", nil, crypto.EnvelopePayload{}, false, nil
 	}
 	chosen := byOption[choice]
 	row := chosen.Row
-	return normalize.AccountSeed(chosen.Payload.Username, chosen.Payload.Email), &row, chosen.Payload, true, nil
+	return normalize.CredentialSeed(chosen.Payload.Username, chosen.Payload.Email),
+		normalize.PrimaryIdentifier(chosen.Payload.Name, chosen.Payload.Username, chosen.Payload.Email),
+		&row, chosen.Payload, true, nil
 }
 
-func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, accountSeed, rulesetOverride string, row *store.Row, payload crypto.EnvelopePayload, siteExists bool) (string, error) {
+func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, credSeed, rulesetOverride string, row *store.Row, payload crypto.EnvelopePayload, siteExists bool) (string, error) {
 	activeRule := ruleset.DefaultRuleset()
 	activeRuleName := ""
 	if rulesetOverride != "" {
@@ -130,7 +149,7 @@ func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, accountS
 	}
 	if activeRuleName != "" {
 		if st == nil {
-			return "", fmt.Errorf("ruleset %q not found (no local store initialized)", activeRuleName)
+			return "", fmt.Errorf("ruleset %q not found", activeRuleName)
 		}
 		r, ok := st.Rulesets[activeRuleName]
 		if !ok {
@@ -144,7 +163,7 @@ func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, accountS
 		rotSaltSlice = row.RotSalt[:]
 	}
 
-	key := normalize.Key(normAddr, accountSeed)
+	key := normalize.Key(normAddr, credSeed)
 	seed, err := crypto.DerivePasswordSeed(masterPW, key, rotSaltSlice, activeRule.CanonicalString())
 	if err != nil {
 		return "", err
@@ -215,7 +234,8 @@ func (a *App) cmdDerive(args []string) error {
 		storePath       string
 		storeExists     bool
 		keys            *crypto.StoreKeys
-		accountSeed     string
+		credSeed        string
+		primaryID       string
 		siteRow         *store.Row
 		payload         crypto.EnvelopePayload
 		siteExists      bool
@@ -283,7 +303,8 @@ func (a *App) cmdDerive(args []string) error {
 			step = 2
 
 		case 2:
-			accountSeed = explicitAccount
+			credSeed = explicitAccount
+			primaryID = explicitAccount
 			siteRow = nil
 			payload = crypto.EnvelopePayload{}
 			siteExists = false
@@ -291,7 +312,7 @@ func (a *App) cmdDerive(args []string) error {
 				a.setBackEnabled(true)
 				allowDefault := !showInfo && pullCount == 0
 				var err error
-				accountSeed, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, allowDefault)
+				credSeed, primaryID, siteRow, payload, siteExists, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, allowDefault)
 				if errors.Is(err, ui.ErrBack) {
 					step = 1
 					continue
@@ -304,18 +325,18 @@ func (a *App) cmdDerive(args []string) error {
 		}
 	}
 
-	key := normalize.Key(normAddr, accountSeed)
-	label := normalize.DisplayLabel(normAddr, accountSeed)
+	label := normalize.DisplayLabel(normAddr, primaryID)
 
 	// Covertly create or update state on --rotate or --expires.
 	if needsStateWrite {
-		lid := keys.LookupID(key)
 		nowUnix := a.now().Unix()
 
 		var rotSalt [crypto.RotSaltSize]byte
 		var rotatedAt int64
 		boundRuleset := ""
+		var lid [crypto.LookupIDSize]byte
 		if siteExists {
+			lid = siteRow.LookupID
 			rotSalt = siteRow.RotSalt
 			rotatedAt = siteRow.RotatedAt
 			boundRuleset = siteRow.Ruleset
@@ -324,13 +345,15 @@ func (a *App) cmdDerive(args []string) error {
 				return err
 			}
 			rotatedAt = nowUnix
-			if accountSeed != "" {
-				if strings.Contains(accountSeed, "@") {
-					payload.Email = accountSeed
+			if explicitAccount != "" {
+				if strings.Contains(explicitAccount, "@") {
+					payload.Email = explicitAccount
 				} else {
-					payload.Username = accountSeed
+					payload.Username = explicitAccount
 				}
 			}
+			rowKey := normalize.RowKey(normAddr, payload.Name, payload.Username, payload.Email)
+			lid = keys.LookupID(rowKey)
 		}
 
 		payload.SiteTag = keys.SiteTag(normAddr)
@@ -365,7 +388,7 @@ func (a *App) cmdDerive(args []string) error {
 		if !siteExists {
 			return noticef("no site info stored for %s", label)
 		}
-		a.renderSiteInfo(normAddr, accountSeed, siteRow, payload)
+		a.renderSiteInfo(normAddr, siteRow, payload)
 		return nil
 	}
 
@@ -385,8 +408,8 @@ func (a *App) cmdDerive(args []string) error {
 			if now.After(expiresAt) {
 				overdue := duration.FormatAge(now.Sub(expiresAt))
 				rotateHint := normAddr
-				if accountSeed != "" {
-					rotateHint = normAddr + " " + accountSeed
+				if primaryID != "" {
+					rotateHint = normAddr + " " + primaryID
 				}
 				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", label, overdue, rotateHint))
 			}
@@ -398,7 +421,7 @@ func (a *App) cmdDerive(args []string) error {
 		password = payload.SavedPassword
 	} else {
 		var err error
-		password, err = a.derivePasswordForRow(st, masterPW, normAddr, accountSeed, rulesetOverride, siteRow, payload, siteExists)
+		password, err = a.derivePasswordForRow(st, masterPW, normAddr, credSeed, rulesetOverride, siteRow, payload, siteExists)
 		if err != nil {
 			return err
 		}
@@ -491,10 +514,18 @@ func (a *App) deliverSecret(kind, label, value, suffix string, printOut bool) er
 	return nil
 }
 
-func (a *App) renderSiteInfo(normAddr, accountSeed string, row *store.Row, payload crypto.EnvelopePayload) {
-	label := normalize.DisplayLabel(normAddr, accountSeed)
+func (a *App) renderSiteInfo(normAddr string, row *store.Row, payload crypto.EnvelopePayload) {
 	rows := []kvRow{
-		{Label: "Site", Lines: []string{label}},
+		{Label: "Site", Lines: []string{normAddr}},
+	}
+	if payload.Name != "" {
+		rows = append(rows, kvRow{Label: "Name", Lines: []string{payload.Name}})
+	}
+	if payload.Username != "" {
+		rows = append(rows, kvRow{Label: "Username", Lines: []string{payload.Username}})
+	}
+	if payload.Email != "" {
+		rows = append(rows, kvRow{Label: "Email", Lines: []string{payload.Email}})
 	}
 	if row.Ruleset != "" {
 		rows = append(rows, kvRow{Label: "Ruleset", Lines: []string{row.Ruleset}})
@@ -522,12 +553,6 @@ func (a *App) renderSiteInfo(normAddr, accountSeed string, row *store.Row, paylo
 				})
 			}
 		}
-	}
-	if payload.Username != "" {
-		rows = append(rows, kvRow{Label: "Username", Lines: []string{payload.Username}})
-	}
-	if payload.Email != "" {
-		rows = append(rows, kvRow{Label: "Email", Lines: []string{payload.Email}})
 	}
 	if payload.Note != "" {
 		noteLines := strings.Split(strings.ReplaceAll(payload.Note, "\r\n", "\n"), "\n")
