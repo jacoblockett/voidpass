@@ -23,6 +23,7 @@ type testPrompter struct {
 	rootErr          error
 	selectChoice     string
 	selectCalls      []string
+	selectOptions    [][]string
 	seedChangeChoice string
 	seedChangeFields []string
 	siteEditOut      ui.SitePromptInput
@@ -52,6 +53,7 @@ func (p *testPrompter) Input(string, bool) (string, error)   { return "", nil }
 func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
 	p.selectCalls = append(p.selectCalls, title)
+	p.selectOptions = append(p.selectOptions, append([]string(nil), options...))
 	if p.selectChoice != "" {
 		return p.selectChoice, nil
 	}
@@ -241,6 +243,20 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	}
 	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple accounts exist for example.com") {
 		t.Fatalf("expected multi-account prompt, got calls: %v", pPick.selectCalls)
+	}
+
+	// 8b. Password derivation with multiple accounts also offers "Don't use an account".
+	aNoAcct, outNoAcct, _, _, pNoAcct := newTestApp(t, storePath, "hunter2-master", tExpired)
+	pNoAcct.interactive = true
+	pNoAcct.selectChoice = unnamedStatelessChoice
+	if err := aNoAcct.Run([]string{"example.com", "-p"}); err != nil {
+		t.Fatalf("multi-account 'Don't use an account' derive failed: %v", err)
+	}
+	if strings.TrimSpace(outNoAcct.String()) != pwDefault {
+		t.Fatalf("expected stateless default password %q, got %q", pwDefault, strings.TrimSpace(outNoAcct.String()))
+	}
+	if len(pNoAcct.selectOptions) != 1 || pNoAcct.selectOptions[0][len(pNoAcct.selectOptions[0])-1] != "Don't use an account" {
+		t.Fatalf("expected 'Don't use an account' in multi-account options, got %v", pNoAcct.selectOptions)
 	}
 
 	// 9. Delete account reverts it back to stateless pwAdmin.

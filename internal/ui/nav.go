@@ -23,12 +23,13 @@ var (
 )
 
 type navModel struct {
-	form       *huh.Form
-	firstField huh.Field
-	showBack   bool
-	wentBack   bool
-	exited     bool
-	done       bool
+	form               *huh.Form
+	firstField         huh.Field
+	showBack           bool
+	completeFirstEnter func() bool
+	wentBack           bool
+	exited             bool
+	done               bool
 }
 
 func (m *navModel) Init() tea.Cmd {
@@ -45,6 +46,11 @@ func (m *navModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyShiftTab:
 			if m.showBack && (m.firstField == nil || m.form.GetFocusedField() == m.firstField) {
 				m.wentBack = true
+				m.done = true
+				return m, tea.Quit
+			}
+		case tea.KeyEnter:
+			if m.completeFirstEnter != nil && m.form.GetFocusedField() == m.firstField && m.completeFirstEnter() {
 				m.done = true
 				return m, tea.Quit
 			}
@@ -108,12 +114,17 @@ func (m *navModel) View() string {
 // progression when firstField is provided), Esc clean exit, unified native
 // help hints, and in-place clearing on transition.
 func runNavForm(form *huh.Form, firstField huh.Field, allowBack bool) error {
+	return runNavFormWithEarlyComplete(form, firstField, allowBack, nil)
+}
+
+func runNavFormWithEarlyComplete(form *huh.Form, firstField huh.Field, allowBack bool, completeFirstEnter func() bool) error {
 	form.WithShowHelp(false)
 
 	m := &navModel{
-		form:       form,
-		firstField: firstField,
-		showBack:   allowBack,
+		form:               form,
+		firstField:         firstField,
+		showBack:           allowBack,
+		completeFirstEnter: completeFirstEnter,
 	}
 	finalModel, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run()
 	if err != nil {

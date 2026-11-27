@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const unnamedStatelessChoice = "No account (stateless)"
+const unnamedStatelessChoice = "Don't use an account"
 
 // resolveSiteSelection resolves a site row using either an explicit username/email
 // argument or site-first encrypted SiteTag discovery (prompting only when
@@ -89,12 +89,19 @@ func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, norm
 		return "", nil, crypto.EnvelopePayload{}, false, noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
 	}
 
-	options := make([]string, 0, len(matches))
+	options := make([]string, 0, len(matches)+1)
 	byOption := make(map[string]store.SiteMatch, len(matches))
+	hasUnnamed := false
 	for _, m := range matches {
+		if normalize.AccountSeed(m.Payload.Username, m.Payload.Email) == "" {
+			hasUnnamed = true
+		}
 		opt := normalize.AccountLabel(m.Payload.Username, m.Payload.Email)
 		options = append(options, opt)
 		byOption[opt] = m
+	}
+	if allowUnnamedFallback && !hasUnnamed {
+		options = append(options, unnamedStatelessChoice)
 	}
 
 	choice, err := a.Prompter.Select(
@@ -103,6 +110,9 @@ func (a *App) resolveSiteSelection(st *store.Store, keys *crypto.StoreKeys, norm
 	)
 	if err != nil {
 		return "", nil, crypto.EnvelopePayload{}, false, err
+	}
+	if choice == unnamedStatelessChoice {
+		return "", nil, crypto.EnvelopePayload{}, false, nil
 	}
 	chosen := byOption[choice]
 	row := chosen.Row

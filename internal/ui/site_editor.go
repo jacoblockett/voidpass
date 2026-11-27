@@ -122,10 +122,7 @@ func (m *siteMenuModel) move(delta int) {
 	}
 	idx := m.cursor
 	for range n {
-		idx += delta
-		if idx < 0 || idx >= n {
-			return
-		}
+		idx = (idx + delta + n) % n
 		if !m.items[idx].disabled {
 			m.cursor = idx
 			return

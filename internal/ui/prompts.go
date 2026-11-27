@@ -517,6 +517,34 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 	}
 }
 
+func buildExpirationForm(numStr *string, unit *string) (*huh.Form, huh.Field) {
+	numField := huh.NewInput().
+		Title("Remind me to rotate this password every (number):").
+		Value(numStr).
+		Validate(func(s string) error {
+			t := strings.TrimSpace(s)
+			if t == "" {
+				return nil
+			}
+			n, err := strconv.Atoi(t)
+			if err != nil || n < 1 {
+				return errors.New("enter a whole number >= 1")
+			}
+			return nil
+		})
+	unitField := huh.NewSelect[string]().
+		Title("Unit:").
+		Filtering(false).
+		Options(
+			huh.NewOption("Days", "d"),
+			huh.NewOption("Weeks", "w"),
+			huh.NewOption("Months", "mo"),
+			huh.NewOption("Years", "y"),
+		).
+		Value(unit)
+	return huh.NewForm(huh.NewGroup(numField, unitField)), numField
+}
+
 func (p *HuhPrompter) editExpiration(current string) (string, error) {
 	numStr := ""
 	unit := "d"
@@ -527,49 +555,22 @@ func (p *HuhPrompter) editExpiration(current string) (string, error) {
 		}
 	}
 
-	for {
-		numField := huh.NewInput().
-			Title("How often should this password expire?").
-			Value(&numStr).
-			Validate(func(s string) error {
-				t := strings.TrimSpace(s)
-				if t == "" {
-					return nil
-				}
-				n, err := strconv.Atoi(t)
-				if err != nil || n < 1 {
-					return errors.New("enter a whole number >= 1")
-				}
-				return nil
-			})
-		if err := runNavForm(huh.NewForm(huh.NewGroup(numField)), numField, true); err != nil {
-			return "", err
-		}
-		t := strings.TrimSpace(numStr)
-		if t == "" {
-			return "", nil
-		}
-
-		unitField := huh.NewSelect[string]().
-			Title("Select an interval unit:").
-			Options(
-				huh.NewOption("Days", "d"),
-				huh.NewOption("Weeks", "w"),
-				huh.NewOption("Months", "mo"),
-				huh.NewOption("Years", "y"),
-			).
-			Value(&unit)
-		err := runNavForm(huh.NewForm(huh.NewGroup(unitField)), unitField, true)
-		if errors.Is(err, ErrBack) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-
-		n, _ := strconv.Atoi(t)
-		return duration.Spec{Value: n, Unit: unit}.String(), nil
+	form, numField := buildExpirationForm(&numStr, &unit)
+	err := runNavFormWithEarlyComplete(
+		form,
+		numField,
+		true,
+		func() bool { return strings.TrimSpace(numStr) == "" },
+	)
+	if err != nil {
+		return "", err
 	}
+	t := strings.TrimSpace(numStr)
+	if t == "" {
+		return "", nil
+	}
+	n, _ := strconv.Atoi(t)
+	return duration.Spec{Value: n, Unit: unit}.String(), nil
 }
 
 func (p *HuhPrompter) editInput(title, description string, val *string, validate func(string) error) error {
