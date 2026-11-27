@@ -6,7 +6,7 @@ Rulesets are named password policies bound to sites by reference. Once bound, Vo
 
 ## Character Set Presets
 
-Use a preset name or any custom string with `-c` / `--charset`, `-a` / `--at-least`, or `-x` / `--at-most`:
+Use a preset name or any custom string with `-c` / `--charset`, `-s` / `--same-char-max`, `-a` / `--at-least`, or `-x` / `--at-most`:
 
 | Preset | Characters |
 | --- | --- |

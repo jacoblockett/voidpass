@@ -8,9 +8,10 @@ It derives passwords on the fly from your master password, site address, and opt
 
 - **Stateless by default:** Recover passwords anywhere with just your master password and zero files.
 - **No passwords on disk:** Derived passwords are never stored.
-- **Multiple accounts per site:** Differentiate multiple accounts on the same site (such as `admin` and `user@example.com`) using your case-sensitive username or email seeded into password derivation.
-- **Custom rulesets:** Reusable rules for exact length, character sets, repetition caps, and minimum/maximum character counts.
-- **Optional encrypted site data:** Store usernames, emails, notes, 2FA recovery codes, and TOTP seeds.
+- **Multiple profiles per site:** Differentiate multiple accounts on the same site (such as `admin` and `user@example.com`) using case-sensitive usernames/emails seeded into password derivation, plus optional profile labels.
+- **Custom rulesets:** Reusable rules for exact length, character sets, per-charset repetition caps, and minimum/maximum character counts.
+- **Quick password generator:** Run `vp generate` for a fast random alphanumeric password without a master password or store.
+- **Optional encrypted site data:** Store profile names, usernames, emails, notes, 2FA recovery codes, and TOTP seeds with unlimited per-site storage.
 - **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Shift+Tab` goes back, `Esc` exits).
 - **Portable export and merge:** Export your store and merge cleanly across devices.
 

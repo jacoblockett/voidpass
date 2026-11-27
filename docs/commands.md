@@ -7,10 +7,10 @@ Master passwords are always requested via a masked prompt (or piped via `stdin`)
 ## Password, TOTP & Field Lookup
 
 ```text
-vp <address> [username|email] [flags]
+vp <address> [profile|username|email] [flags]
 ```
 
-Automatically applies any bound ruleset, rotation salt, saved legacy password, and expiration check stored for `<address>` (and optional case-sensitive `[username|email]`). Copies the result to the clipboard by default.
+Automatically applies any bound ruleset, rotation salt, saved legacy password, and expiration check stored for `<address>` (and optional case-sensitive `[profile|username|email]`). Copies the result to the clipboard by default.
 
 | Flag | Short | Description |
 | --- | --- | --- |
@@ -72,9 +72,9 @@ vp delete ruleset <name> [--force]     # alias: rm
 
 ```text
 vp create site <address> [username|email] [flags]
-vp get site <address> [username|email]
-vp update site <address> [username|email] [flags]
-vp delete site <address> [username|email]     # alias: rm
+vp get site <address> [profile|username|email]
+vp update site <address> [profile|username|email] [flags]
+vp delete site <address> [profile|username|email]     # alias: rm
 ```
 
 There is no `vp list sites` command because VoidPass never stores plaintext site addresses on disk.
@@ -88,7 +88,7 @@ There is no `vp list sites` command because VoidPass never stores plaintext site
 | `--email <text>` | `-m` | Store account email address (seeded into password derivation). |
 | `--note <text>` | `-n` | Store or replace note (use `@path/to/file` to read from a file). |
 | `--recovery <codes>` | `-c` | Store 2FA recovery codes (comma-separated or repeatable). |
-| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <address> [username|email] -t`). |
+| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <address> [profile|username|email] -t`). |
 | `--save-password` | | Save an existing password for this site (warns and prompts with masked input). Returned instead of deriving until rotated. |
 
 At least one of `--name`, `--username`, or `--email` must be set when saving a site profile.
@@ -102,7 +102,7 @@ Extra flags on `update site`:
 
 If `update site` changes anything that can affect password generation (username, email, or bound ruleset), VoidPass prompts you to save the current password, continue (copying the previous password to your clipboard immediately), or cancel.
 
-`delete site` overwrites the site row with chaff and reverts the site to stateless derivation.
+`delete site` lets you multi-select profiles when more than one exists for a site, overwriting their rows (and any continuation chunks) with chaff.
 
 ## Export, Import & Store
 

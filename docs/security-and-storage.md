@@ -14,8 +14,8 @@
 When you opt in to local state, VoidPass writes a self-contained binary file to `~/.voidpass/store` (for example, `C:\Users\<you>\.voidpass\store` on Windows).
 
 - **Encryption:** Uses Argon2id for key derivation, HKDF-SHA256 for per-purpose keys, and XChaCha20-Poly1305 for authenticated encryption.
-- **Stateless compatibility:** Stateless password derivation is independent of the local store's salt, so zero-file recovery always matches local state and adding metadata or expiry never changes an unrotated password.
-- **Anti-forensics:** Every row (real or decoy) is a uniform fixed size with a fixed-size encrypted envelope, padded with 500 decoy chaff rows on init, randomly mutated (5 to 10% of chaff) on writes, and shuffled before saving.
+- **Stateless compatibility:** Stateless password derivation is independent of the local store's salt, so zero-file recovery always matches local state and adding a profile name, note, recovery codes, TOTP, or expiry never changes an unrotated password.
+- **Anti-forensics & unlimited storage:** Every row (real, continuation chunk, or decoy) is a uniform fixed size with a fixed-size encrypted envelope, padded with 500 decoy chaff rows on init, randomly mutated (5 to 10% of chaff) on writes, and shuffled before saving. Large site payloads are compressed (`flate`) and chained across uniform continuation rows linked by encrypted pointers so storage per site is unlimited without leaking size.
 
 ## Practical Tips
 

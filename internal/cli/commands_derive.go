@@ -200,11 +200,11 @@ func (a *App) cmdDerive(args []string) error {
 	fs.BoolVarP(&printOut, "print", "p", false, "print output to stdout")
 	a.configureFlagSet(
 		fs,
-		"vp <address> [identifier] [flags]",
+		"vp <address> [profile|username|email] [flags]",
 		"Derive a site password, generate a live TOTP code, or retrieve stored site fields.",
 		[]argDoc{
 			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+			{Name: "profile|username|email", Desc: "Optional profile name, username, or email (username or email for stateless mode)."},
 		},
 	)
 

@@ -7,18 +7,19 @@
 - **Stateless (default):** Running `vp example.com` (or `vp example.com admin`) prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.
 - **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a note, recovery code, TOTP seed, or expiry never changes an unrotated site's password.
 
-## Multiple Accounts (Username or Email)
+## Multiple Site Profiles
 
-You can pass an optional case-sensitive `[username|email]` after the site address:
+You can pass an optional case-sensitive `[profile|username|email]` after the site address:
 
 ```bash
 vp zoom.us studio1
 vp zoom.us studio2@example.com
 ```
 
-- The account identifier is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
+- For stored profiles, the identifier matches against a profile's name, username, or email. In pure stateless mode (no stored profile), pass your username or email directly.
+- Username and email are mixed case-sensitively into password derivation, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
 - For stored site profiles, at least one of `name`, `username`, or `email` must be set. Password derivation uses `username` and `email` (never `name`, which is a display label only).
-- If you look up a site without specifying an account, VoidPass only asks which profile to use when needed.
+- If you look up a site without specifying an identifier, VoidPass only asks which profile to use when needed.
 - If you update anything that can affect password generation (username, email, or bound ruleset), VoidPass warns you first and lets you either save the current password to the site, continue (copying the previous password to your clipboard immediately), or cancel.
 
 ## Built-In Default Ruleset
@@ -34,7 +35,7 @@ Sites without a bound ruleset use this fixed default:
 Addresses are normalized before derivation or lookup so full browser URLs collapse cleanly while subdomains and paths stay separate:
 
 - Scheme (`http://`, `https://`), default ports (`:80`, `:443`), leading `www.`, query strings, fragments, and trailing slashes are stripped.
-- Hostnames are lowercased. Non-`www` subdomains and paths are kept.
+- Hostnames must be a valid domain name, IP address, or `localhost` (with optional port). Hostnames are lowercased; non-`www` subdomains and paths are kept.
 
 | Input | Normalized Key |
 | --- | --- |
@@ -51,4 +52,4 @@ Master passwords are never passed as command-line arguments. VoidPass always pro
 printf '%s' "$MASTER_PASSWORD" | vp example.com admin
 ```
 
-Run bare `vp` (or omit any required argument) to use the interactive menu. Press `Shift+Tab` to go back, `Del` to clear a highlighted field in the site editor, and `Esc` to exit.
+Run bare `vp` (or omit any required argument) to use the interactive menu. Press `Shift+Tab` to go back, `Del` to clear a highlighted field or constraint in the site and ruleset editors, and `Esc` to exit.

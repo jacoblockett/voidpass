@@ -84,11 +84,11 @@ func (a *App) cmdCreateSite(args []string) error {
 	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
 	a.configureFlagSet(
 		fs,
-		"vp create site <address> [identifier] [flags]",
+		"vp create site <address> [username|email] [flags]",
 		"Create an encrypted local profile for a site.",
 		[]argDoc{
 			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "identifier", Desc: "Optional username or email to prefill."},
+			{Name: "username|email", Desc: "Optional username or email to prefill."},
 		},
 	)
 
@@ -310,11 +310,11 @@ func (a *App) cmdGetSite(args []string) error {
 	fs := pflag.NewFlagSet("get site", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp get site <address> [identifier]",
+		"vp get site <address> [profile|username|email]",
 		"Display stored metadata for a site profile.",
 		[]argDoc{
 			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {
@@ -459,11 +459,11 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
 	a.configureFlagSet(
 		fs,
-		"vp update site <address> [identifier] [flags]",
+		"vp update site <address> [profile|username|email] [flags]",
 		"Update fields on an existing site profile.",
 		[]argDoc{
 			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
 		},
 	)
 
@@ -860,11 +860,11 @@ func (a *App) cmdDeleteSite(args []string) error {
 	fs := pflag.NewFlagSet("delete site", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp delete site <address> [identifier]",
+		"vp delete site <address> [profile|username|email]",
 		"Delete one or more local site profiles and overwrite their rows with chaff.",
 		[]argDoc{
 			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {

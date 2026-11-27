@@ -421,14 +421,11 @@ func (a *App) loadOrInitStore() (*store.Store, string, bool, error) {
 }
 
 func (a *App) printHelp() {
-	fmt.Fprintln(a.Stdout, `VoidPass - semi-stateless CLI password manager
+	fmt.Fprintln(a.Stdout, `Learn more about each command by typing '<command> --help'
 
 Usage:
-  vp <address> [username|email] [flags]
+  vp <address> [profile|username|email] [flags]
   vp <command> [args] [flags]
-
-Master password is always requested via masked prompt or piped via stdin.
-Run bare vp or omit required arguments for interactive prompts.
 
 Root Flags:
   -r, --ruleset <name>      Override ruleset for this derivation
@@ -454,10 +451,10 @@ Ruleset Commands:
   vp delete ruleset <name> [--force]
 
 Site Commands:
-  vp create site <address> [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
-  vp get site <address> [identifier]
-  vp update site <address> [identifier] [site flags...] [--append-note] [--clear-*]
-  vp delete site <address> [identifier]
+  vp create site <address> [username|email] [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get site <address> [profile|username|email]
+  vp update site <address> [profile|username|email] [site flags...] [--append-note] [--clear-*]
+  vp delete site <address> [profile|username|email]
 
 Portability & Store:
   vp export [directory]
