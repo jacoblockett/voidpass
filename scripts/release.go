@@ -28,6 +28,12 @@ type target struct {
 	format  string
 }
 
+type archiveEntry struct {
+	name string
+	data []byte
+	mode int64
+}
+
 var targets = []target{
 	{goos: "windows", goarch: "amd64", binName: "vp.exe", format: "zip"},
 	{goos: "windows", goarch: "arm64", binName: "vp.exe", format: "zip"},
@@ -78,11 +84,10 @@ func main() {
 	}
 	defer os.RemoveAll(stageDir)
 
-	licenseBytes, err := os.ReadFile("LICENSE")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Read LICENSE: %v\n", err)
-		os.Exit(1)
-	}
+	licenseBytes := mustReadFile("LICENSE")
+	instructionsBytes := mustReadFile("INSTALLATION_INSTRUCTIONS.md")
+	installBatBytes := normalizeCRLF(mustReadFile(filepath.Join("scripts", "install.bat")))
+	installShBytes := bytes.ReplaceAll(mustReadFile(filepath.Join("scripts", "install.sh")), []byte("\r\n"), []byte("\n"))
 
 	ldflags := fmt.Sprintf("-s -w -X github.com/jacoblockett/voidpass/internal/cli.Version=%s", ver)
 	var checksumLines []string
@@ -107,10 +112,21 @@ func main() {
 			os.Exit(1)
 		}
 
+		binData := mustReadFile(binPath)
 		if t.format == "zip" {
-			err = writeZip(archivePath, t.binName, binPath, licenseBytes)
+			err = writeZip(archivePath, []archiveEntry{
+				{name: t.binName, data: binData},
+				{name: "install.bat", data: installBatBytes},
+				{name: "INSTALLATION_INSTRUCTIONS.md", data: instructionsBytes},
+				{name: "LICENSE", data: licenseBytes},
+			})
 		} else {
-			err = writeTarGz(archivePath, t.binName, binPath, licenseBytes)
+			err = writeTarGz(archivePath, []archiveEntry{
+				{name: t.binName, data: binData, mode: 0o755},
+				{name: "install.sh", data: installShBytes, mode: 0o755},
+				{name: "INSTALLATION_INSTRUCTIONS.md", data: instructionsBytes, mode: 0o644},
+				{name: "LICENSE", data: licenseBytes, mode: 0o644},
+			})
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Package %s failed: %v\n", archiveName, err)
@@ -133,40 +149,29 @@ func main() {
 	}
 	assetPaths = append(assetPaths, filepath.ToSlash(checksumPath))
 
-	for _, script := range []struct {
-		src      string
-		dst      string
-		forceLF  bool
-	}{
-		{src: filepath.Join("scripts", "install.sh"), dst: filepath.Join(outDir, "install.sh"), forceLF: true},
-		{src: filepath.Join("scripts", "install.ps1"), dst: filepath.Join(outDir, "install.ps1"), forceLF: false},
-	} {
-		data, err := os.ReadFile(script.src)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Read %s: %v\n", script.src, err)
-			os.Exit(1)
-		}
-		if script.forceLF {
-			data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-		}
-		if err := os.WriteFile(script.dst, data, 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "Write %s: %v\n", script.dst, err)
-			os.Exit(1)
-		}
-		assetPaths = append(assetPaths, filepath.ToSlash(script.dst))
-	}
-
 	fmt.Printf("\nBuilt VoidPass %s release artifacts in %s:\n", tag, filepath.ToSlash(outDir))
 	for _, line := range checksumLines {
 		fmt.Println(" ", line)
 	}
-	fmt.Println("  install.sh")
-	fmt.Println("  install.ps1")
 	fmt.Printf("\nPublish to GitHub with:\n  gh release create %s %s --title \"VoidPass %s\" --generate-notes\n",
 		tag, strings.Join(assetPaths, " "), tag)
 }
 
-func writeZip(archivePath, binName, binPath string, licenseBytes []byte) error {
+func mustReadFile(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Read %s: %v\n", path, err)
+		os.Exit(1)
+	}
+	return data
+}
+
+func normalizeCRLF(data []byte) []byte {
+	lf := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+}
+
+func writeZip(archivePath string, entries []archiveEntry) error {
 	out, err := os.Create(archivePath)
 	if err != nil {
 		return err
@@ -174,31 +179,20 @@ func writeZip(archivePath, binName, binPath string, licenseBytes []byte) error {
 	defer out.Close()
 
 	zw := zip.NewWriter(out)
-
-	binData, err := os.ReadFile(binPath)
-	if err != nil {
-		return err
-	}
-	if err := addZipEntry(zw, binName, binData); err != nil {
-		return err
-	}
-	if err := addZipEntry(zw, "LICENSE", licenseBytes); err != nil {
-		return err
+	for _, e := range entries {
+		hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(e.data); err != nil {
+			return err
+		}
 	}
 	return zw.Close()
 }
 
-func addZipEntry(zw *zip.Writer, name string, data []byte) error {
-	hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
-	w, err := zw.CreateHeader(hdr)
-	if err != nil {
-		return err
-	}
-	_, err = w.Write(data)
-	return err
-}
-
-func writeTarGz(archivePath, binName, binPath string, licenseBytes []byte) error {
+func writeTarGz(archivePath string, entries []archiveEntry) error {
 	out, err := os.Create(archivePath)
 	if err != nil {
 		return err
@@ -207,34 +201,23 @@ func writeTarGz(archivePath, binName, binPath string, licenseBytes []byte) error
 
 	gw := gzip.NewWriter(out)
 	tw := tar.NewWriter(gw)
-
-	binData, err := os.ReadFile(binPath)
-	if err != nil {
-		return err
-	}
-	if err := addTarEntry(tw, binName, binData, 0o755); err != nil {
-		return err
-	}
-	if err := addTarEntry(tw, "LICENSE", licenseBytes, 0o644); err != nil {
-		return err
+	for _, e := range entries {
+		hdr := &tar.Header{
+			Name: e.name,
+			Mode: e.mode,
+			Size: int64(len(e.data)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			return err
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return err
 	}
 	return gw.Close()
-}
-
-func addTarEntry(tw *tar.Writer, name string, data []byte, mode int64) error {
-	hdr := &tar.Header{
-		Name: name,
-		Mode: mode,
-		Size: int64(len(data)),
-	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	_, err := tw.Write(data)
-	return err
 }
 
 func sha256File(path string) (string, error) {
