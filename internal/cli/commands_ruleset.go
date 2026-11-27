@@ -16,7 +16,6 @@ import (
 
 func (a *App) cmdCreateRuleset(args []string) error {
 	fs := pflag.NewFlagSet("create ruleset", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		length          int
@@ -30,6 +29,14 @@ func (a *App) cmdCreateRuleset(args []string) error {
 	fs.StringArrayVarP(&sameCharMaxList, "same-char-max", "s", nil, "repeatable repeat-cap constraint N:class|chars (or N for full charset)")
 	fs.StringArrayVarP(&atLeastList, "at-least", "a", nil, "repeatable minimum constraint N:class|chars")
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "repeatable maximum constraint N:class|chars")
+	a.configureFlagSet(
+		fs,
+		"vp create ruleset <name> [flags]",
+		"Create a reusable password policy ruleset.",
+		[]argDoc{
+			{Name: "name", Desc: "Unique name for the new ruleset."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -119,6 +126,20 @@ func (a *App) cmdCreateRuleset(args []string) error {
 }
 
 func (a *App) cmdGetRuleset(args []string) error {
+	fs := pflag.NewFlagSet("get ruleset", pflag.ContinueOnError)
+	a.configureFlagSet(
+		fs,
+		"vp get ruleset <name>",
+		"Display the length, charset, and constraints of a named ruleset.",
+		[]argDoc{
+			{Name: "name", Desc: "Name of the ruleset to inspect."},
+		},
+	)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	args = fs.Args()
+
 	st, _, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
@@ -148,32 +169,42 @@ func (a *App) cmdGetRuleset(args []string) error {
 		{Label: "Length", Lines: []string{strconv.Itoa(r.Length)}},
 		{Label: "Charset", Lines: []string{ruleset.DisplayCharset(r.Charset)}},
 	}
-	if len(r.SameCharMaxConstraints) > 0 {
-		lines := make([]string, len(r.SameCharMaxConstraints))
-		for i, c := range r.SameCharMaxConstraints {
-			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
-		}
+	if lines := formatConstraintLines(r.SameCharMaxConstraints); len(lines) > 0 {
 		rows = append(rows, kvRow{Label: "Same-char max", Lines: lines})
 	}
-	if len(r.AtLeastConstraints) > 0 {
-		lines := make([]string, len(r.AtLeastConstraints))
-		for i, c := range r.AtLeastConstraints {
-			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
-		}
+	if lines := formatConstraintLines(r.AtLeastConstraints); len(lines) > 0 {
 		rows = append(rows, kvRow{Label: "At least", Lines: lines})
 	}
-	if len(r.AtMostConstraints) > 0 {
-		lines := make([]string, len(r.AtMostConstraints))
-		for i, c := range r.AtMostConstraints {
-			lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
-		}
+	if lines := formatConstraintLines(r.AtMostConstraints); len(lines) > 0 {
 		rows = append(rows, kvRow{Label: "At most", Lines: lines})
 	}
 	writeAlignedKV(a.Stdout, rows)
 	return nil
 }
 
-func (a *App) cmdListRulesets(_ []string) error {
+func formatConstraintLines(cs []ruleset.IterationConstraint) []string {
+	if len(cs) == 0 {
+		return nil
+	}
+	lines := make([]string, len(cs))
+	for i, c := range cs {
+		lines[i] = fmt.Sprintf("%d of %s", c.Iterations, ruleset.DisplayCharset(c.Charset))
+	}
+	return lines
+}
+
+func (a *App) cmdListRulesets(args []string) error {
+	fs := pflag.NewFlagSet("list rulesets", pflag.ContinueOnError)
+	a.configureFlagSet(
+		fs,
+		"vp list rulesets",
+		"List the names of all custom rulesets in your local store.",
+		nil,
+	)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
 	st, _, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
@@ -190,7 +221,6 @@ func (a *App) cmdListRulesets(_ []string) error {
 
 func (a *App) cmdUpdateRuleset(args []string) error {
 	fs := pflag.NewFlagSet("update ruleset", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		length          int
@@ -206,6 +236,14 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	fs.StringArrayVarP(&atLeastList, "at-least", "a", nil, "replace minimum constraints N:class|chars")
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "replace maximum constraints N:class|chars")
 	fs.BoolVar(&force, "force", false, "update even when active sites reference this ruleset")
+	a.configureFlagSet(
+		fs,
+		"vp update ruleset <name> [flags]",
+		"Update constraints on an existing named ruleset.",
+		[]argDoc{
+			{Name: "name", Desc: "Name of the ruleset to update."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -384,10 +422,17 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 
 func (a *App) cmdDeleteRuleset(args []string) error {
 	fs := pflag.NewFlagSet("delete ruleset", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var force bool
 	fs.BoolVar(&force, "force", false, "delete even if sites reference this ruleset (reverts them to default)")
+	a.configureFlagSet(
+		fs,
+		"vp delete ruleset <name> [--force]",
+		"Delete a named ruleset from your local store.",
+		[]argDoc{
+			{Name: "name", Desc: "Name of the ruleset to delete."},
+		},
+	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

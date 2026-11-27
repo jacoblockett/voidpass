@@ -173,7 +173,6 @@ func (a *App) derivePasswordForRow(st *store.Store, masterPW, normAddr, credSeed
 
 func (a *App) cmdDerive(args []string) error {
 	fs := pflag.NewFlagSet("vp", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		rulesetOverride string
@@ -199,6 +198,15 @@ func (a *App) cmdDerive(args []string) error {
 	fs.BoolVarP(&getTOTP, "totp", "t", false, "generate live TOTP code instead of password")
 	fs.BoolVarP(&showInfo, "info", "i", false, "show stored site metadata")
 	fs.BoolVarP(&printOut, "print", "p", false, "print output to stdout")
+	a.configureFlagSet(
+		fs,
+		"vp <address> [identifier] [flags]",
+		"Derive a site password, generate a live TOTP code, or retrieve stored site fields.",
+		[]argDoc{
+			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err

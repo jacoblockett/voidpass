@@ -9,7 +9,6 @@ import (
 
 func (a *App) cmdGenerate(args []string) error {
 	fs := pflag.NewFlagSet("generate", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		length   int
@@ -17,6 +16,12 @@ func (a *App) cmdGenerate(args []string) error {
 	)
 	fs.IntVarP(&length, "length", "l", 12, "password length")
 	fs.BoolVarP(&printOut, "print", "p", false, "print password to stdout")
+	a.configureFlagSet(
+		fs,
+		"vp generate [-l <N>] [-p]",
+		"Generate a random alphanumeric password without a master password or store.",
+		nil,
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err

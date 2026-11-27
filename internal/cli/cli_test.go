@@ -466,6 +466,42 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("generated password %q is not purely alphanumeric", genPW)
 	}
 
+	// Verify subcommand --help prints full usage + Arguments + Flags with nil error (no "Pflag: help requested.").
+	aHelp, outHelp, errHelp, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aHelp.Run([]string{"import", "--help"}); err != nil {
+		t.Fatalf("import --help returned error: %v", err)
+	}
+	if !strings.Contains(outHelp.String(), "vp import <file> [--overwrite]") ||
+		!strings.Contains(outHelp.String(), "Arguments:") ||
+		!strings.Contains(outHelp.String(), "--overwrite") ||
+		errHelp.Len() != 0 {
+		t.Fatalf("unexpected import --help output: out=%q err=%q", outHelp.String(), errHelp.String())
+	}
+
+	// Verify vp export with nested relative nonexistent path creates dirs and never dumps binary to stdout.
+	nestedExp := filepath.Join(dir, "newdir", "sub", "backup")
+	aExpNested, outExpNested, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aExpNested.Run([]string{"export", "-o", nestedExp}); err != nil {
+		t.Fatalf("nested export failed: %v", err)
+	}
+	if outExpNested.Len() != 0 {
+		t.Fatalf("export must never dump binary to stdout, got %d bytes", outExpNested.Len())
+	}
+	if _, err := os.Stat(nestedExp); err != nil {
+		t.Fatalf("expected nested export file to exist: %v", err)
+	}
+
+	// Verify vp store calls OpenInExplorer with the active store path.
+	var openedPath string
+	aStore, outStore, _, _, _ := newTestApp(t, storeA, "master", now)
+	aStore.OpenInExplorer = func(p string) error { openedPath = p; return nil }
+	if err := aStore.Run([]string{"store"}); err != nil {
+		t.Fatalf("vp store failed: %v", err)
+	}
+	if openedPath != storeA || !strings.Contains(outStore.String(), storeA) {
+		t.Fatalf("unexpected vp store result: opened=%q out=%q", openedPath, outStore.String())
+	}
+
 	a5, _, _, _, _ := newTestApp(t, storeA, "master", now)
 	if err := a5.Run([]string{"export", "-o", expFile}); err != nil {
 		t.Fatalf("export failed: %v", err)

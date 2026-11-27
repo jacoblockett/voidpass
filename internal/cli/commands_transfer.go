@@ -14,25 +14,41 @@ import (
 
 func (a *App) cmdExport(args []string) error {
 	fs := pflag.NewFlagSet("export", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		outFile      string
 		rulesetsOnly bool
 	)
-	fs.StringVarP(&outFile, "out", "o", "", "output file path (defaults to stdout)")
+	fs.StringVarP(&outFile, "out", "o", "", "output file path (defaults to ./voidpass-export)")
 	fs.BoolVar(&rulesetsOnly, "rulesets-only", false, "export only named ruleset definitions")
+	a.configureFlagSet(
+		fs,
+		"vp export [address...] [-o <file>] [--rulesets-only]",
+		"Export your local store, selected site profiles, or rulesets to a portable binary file.",
+		[]argDoc{
+			{Name: "address...", Desc: "Optional site addresses to selectively export (defaults to full store)."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	st, _, exists, err := a.loadStoreIfExists()
+	st, storePath, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
 	}
 	if !exists {
 		return noticef("no local store found to export")
+	}
+
+	defaultName := "voidpass-export"
+	if rulesetsOnly {
+		defaultName = "voidpass-rulesets"
+	}
+	targetPath, err := resolveOutputPath(outFile, defaultName, storePath)
+	if err != nil {
+		return err
 	}
 
 	var data []byte
@@ -83,23 +99,26 @@ func (a *App) cmdExport(args []string) error {
 		}
 	}
 
-	if outFile == "" {
-		_, err = a.Stdout.Write(data)
+	if err := writeFileAtomic(targetPath, data); err != nil {
 		return err
 	}
-	if err := os.WriteFile(outFile, data, 0o600); err != nil {
-		return fmt.Errorf("write export file: %w", err)
-	}
-	fmt.Fprintf(a.Stderr, "Exported store to %s.\n", outFile)
+	fmt.Fprintf(a.Stderr, "Exported store to %s.\n", targetPath)
 	return nil
 }
 
 func (a *App) cmdImport(args []string) error {
 	fs := pflag.NewFlagSet("import", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var overwrite bool
 	fs.BoolVar(&overwrite, "overwrite", false, "force incoming rows and rulesets to win conflicts")
+	a.configureFlagSet(
+		fs,
+		"vp import <file> [--overwrite]",
+		"Import and merge a VoidPass export file into your local store.",
+		[]argDoc{
+			{Name: "file", Desc: "Path to the VoidPass export file to import."},
+		},
+	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -116,6 +135,10 @@ func (a *App) cmdImport(args []string) error {
 		}
 	}
 
+	inFile, err := expandHome(inFile)
+	if err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(inFile)
 	if err != nil {
 		return fmt.Errorf("read import file: %w", err)

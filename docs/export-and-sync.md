@@ -17,7 +17,9 @@ vp export example.com corp.example.com -o work
 vp export --rulesets-only -o rulesets
 ```
 
-Omit `-o` to write to `stdout`.
+Omit `-o` to save to `./voidpass-export` (or `./voidpass-rulesets` with `--rulesets-only`) in your current working directory. Relative paths and missing parent directories are supported automatically.
+
+Run `vp store` to open your local store in the system file explorer.
 
 ## Import & Merge
 

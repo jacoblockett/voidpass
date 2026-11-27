@@ -140,6 +140,7 @@ func (p *HuhPrompter) RootAction() (string, error) {
 		Title("What would you like to do?").
 		Options(
 			huh.NewOption("Generate password", "derive"),
+			huh.NewOption("Generate quick password", "quickgen"),
 			huh.NewOption("Generate TOTP", "totp"),
 			huh.NewOption("Manage sites", "site"),
 			huh.NewOption("Manage rulesets", "ruleset"),

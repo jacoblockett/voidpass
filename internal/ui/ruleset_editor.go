@@ -3,19 +3,12 @@ package ui
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/help"
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 )
-
-var errTextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 
 type rulesetConstraint struct {
 	kind       string // "ALC", "AMC", "SCM"
@@ -45,186 +38,6 @@ func (c rulesetConstraint) prefix() string {
 	default:
 		return fmt.Sprintf("Same-char max %d", c.iterations)
 	}
-}
-
-type rulesetMenuModel struct {
-	title       string
-	items       []siteMenuItem
-	cursor      int
-	theme       *huh.Theme
-	help        help.Model
-	showBack    bool
-	errMsg      string
-	selectedKey string
-	clearedKey  string
-	wentBack    bool
-	exited      bool
-	done        bool
-}
-
-func newRulesetMenuModel(title string, items []siteMenuItem, startKey string, allowBack bool, errMsg string) *rulesetMenuModel {
-	theme := huh.ThemeCharm()
-	h := help.New()
-	h.Styles = theme.Help
-
-	cursor := firstSelectableIndex(items)
-	if startKey != "" {
-		for i, it := range items {
-			if it.key == startKey && !it.disabled {
-				cursor = i
-				break
-			}
-		}
-	}
-
-	return &rulesetMenuModel{
-		title:    title,
-		items:    items,
-		cursor:   cursor,
-		theme:    theme,
-		help:     h,
-		showBack: allowBack,
-		errMsg:   errMsg,
-	}
-}
-
-func (m *rulesetMenuModel) Init() tea.Cmd { return nil }
-
-func (m *rulesetMenuModel) move(delta int) {
-	n := len(m.items)
-	if n == 0 {
-		return
-	}
-	idx := m.cursor
-	for range n {
-		idx = (idx + delta + n) % n
-		if !m.items[idx].disabled {
-			m.cursor = idx
-			return
-		}
-	}
-}
-
-func (m *rulesetMenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	km, ok := msg.(tea.KeyMsg)
-	if !ok {
-		return m, nil
-	}
-	switch km.Type {
-	case tea.KeyEsc, tea.KeyCtrlC:
-		m.exited = true
-		m.done = true
-		return m, tea.Quit
-	case tea.KeyShiftTab:
-		if m.showBack {
-			m.wentBack = true
-			m.done = true
-			return m, tea.Quit
-		}
-	case tea.KeyUp:
-		m.move(-1)
-	case tea.KeyDown:
-		m.move(1)
-	case tea.KeyDelete:
-		if m.cursor >= 0 && m.cursor < len(m.items) {
-			it := m.items[m.cursor]
-			if !it.disabled && it.key != "save" && it.key != "add" && it.key != "done" {
-				m.clearedKey = it.key
-				m.done = true
-				return m, tea.Quit
-			}
-		}
-	case tea.KeyEnter:
-		if m.cursor >= 0 && m.cursor < len(m.items) && !m.items[m.cursor].disabled {
-			m.selectedKey = m.items[m.cursor].key
-			m.done = true
-			return m, tea.Quit
-		}
-	default:
-		switch km.String() {
-		case "k":
-			m.move(-1)
-		case "j":
-			m.move(1)
-		}
-	}
-	return m, nil
-}
-
-func (m *rulesetMenuModel) View() string {
-	if m.done {
-		return ""
-	}
-
-	styles := m.theme.Focused
-	var b strings.Builder
-	b.WriteString(styles.Title.Render(m.title))
-	b.WriteByte('\n')
-
-	selector := styles.SelectSelector.Render()
-	indent := strings.Repeat(" ", 2)
-
-	for i, it := range m.items {
-		if it.divider {
-			b.WriteString(indent + divStyle.Render("─────────────────────────────"))
-			b.WriteByte('\n')
-			continue
-		}
-		if it.disabled {
-			line := strikeStyle.Render(it.label)
-			if it.hint != "" {
-				line += "  " + hintStyle.Render(it.hint)
-			}
-			b.WriteString(indent + line)
-			b.WriteByte('\n')
-			continue
-		}
-
-		var line string
-		if i == m.cursor {
-			line = selector + styles.SelectedOption.Render(it.label)
-		} else {
-			line = indent + styles.Option.Render(it.label)
-		}
-		if it.hint != "" {
-			line += "  " + hintStyle.Render(it.hint)
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-
-	body := styles.Base.Render(strings.TrimRight(b.String(), "\n"))
-	if m.errMsg != "" {
-		body += "\n\n" + errTextStyle.Render(m.errMsg)
-	}
-
-	binds := []key.Binding{
-		key.NewBinding(key.WithKeys("up"), key.WithHelp("↑", "up")),
-		key.NewBinding(key.WithKeys("down"), key.WithHelp("↓", "down")),
-		key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
-		key.NewBinding(key.WithKeys("delete"), key.WithHelp("del", "clear")),
-	}
-	if m.showBack {
-		binds = append(binds, backKeyBind)
-	}
-	binds = append(binds, exitKeyBind)
-	return body + "\n\n" + m.help.ShortHelpView(binds)
-}
-
-func runRulesetMenu(title string, items []siteMenuItem, startKey string, allowBack bool, errMsg string) (selected, cleared string, err error) {
-	m := newRulesetMenuModel(title, items, startKey, allowBack, errMsg)
-	finalModel, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run()
-	if err != nil {
-		return "", "", err
-	}
-	res := finalModel.(*rulesetMenuModel)
-	if res.exited {
-		return "", "", ErrExit
-	}
-	if res.wentBack {
-		return "", "", ErrBack
-	}
-	return res.selectedKey, res.clearedKey, nil
 }
 
 func rulesetToConstraints(r ruleset.Ruleset) []rulesetConstraint {
@@ -270,7 +83,7 @@ func constraintsToRuleset(length int, charset string, list []rulesetConstraint) 
 	return r
 }
 
-func buildRulesetTopItems(length int, charset string, constraints []rulesetConstraint) []siteMenuItem {
+func buildRulesetTopItems(length int, charset string, constraints []rulesetConstraint) []menuItem {
 	lenHint := ""
 	if length > 0 {
 		lenHint = strconv.Itoa(length)
@@ -286,10 +99,10 @@ func buildRulesetTopItems(length int, charset string, constraints []rulesetConst
 		cHint = fmt.Sprintf("%d constraints", len(constraints))
 	}
 
-	return []siteMenuItem{
-		{key: "length", label: "Length", hint: lenHint},
-		{key: "charset", label: "Charset", hint: csHint},
-		{key: "constraints", label: "Constraints", hint: cHint},
+	return []menuItem{
+		{key: "length", label: "Length", hint: lenHint, clearable: true},
+		{key: "charset", label: "Charset", hint: csHint, clearable: true},
+		{key: "constraints", label: "Constraints", hint: cHint, clearable: true},
 		{key: "divider", disabled: true, divider: true},
 		{key: "save", label: "Save"},
 	}
@@ -318,7 +131,7 @@ func (p *HuhPrompter) RulesetBuilder(name string, initial *ruleset.Ruleset) (rul
 	errMsg := ""
 	for {
 		items := buildRulesetTopItems(length, charset, constraints)
-		selected, cleared, err := runRulesetMenu(title, items, focusKey, p.canBack, errMsg)
+		selected, cleared, err := runPicker(title, items, focusKey, "select", p.canBack, errMsg)
 		if err != nil {
 			return ruleset.Ruleset{}, err
 		}
@@ -502,22 +315,23 @@ func (p *HuhPrompter) editConstraintsMenu(rulesetName, allowedCharset string, in
 
 	focusKey := ""
 	for {
-		items := make([]siteMenuItem, 0, len(list)+3)
+		items := make([]menuItem, 0, len(list)+3)
 		for i, c := range list {
-			items = append(items, siteMenuItem{
-				key:   fmt.Sprintf("c:%d", i),
-				label: c.display(allowedCharset),
+			items = append(items, menuItem{
+				key:       fmt.Sprintf("c:%d", i),
+				label:     c.display(allowedCharset),
+				clearable: true,
 			})
 		}
 		if len(list) > 0 {
-			items = append(items, siteMenuItem{key: "divider", disabled: true, divider: true})
+			items = append(items, menuItem{key: "divider", disabled: true, divider: true})
 		}
 		items = append(items,
-			siteMenuItem{key: "add", label: "Add constraint"},
-			siteMenuItem{key: "done", label: "Done"},
+			menuItem{key: "add", label: "Add constraint"},
+			menuItem{key: "done", label: "Done"},
 		)
 
-		selected, cleared, err := runRulesetMenu(title, items, focusKey, true, "")
+		selected, cleared, err := runPicker(title, items, focusKey, "select", true, "")
 		if errors.Is(err, ErrBack) {
 			return list, nil
 		}

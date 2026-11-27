@@ -12,6 +12,7 @@ import (
 	"github.com/jacoblockett/voidpass/internal/crypto"
 	"github.com/jacoblockett/voidpass/internal/store"
 	"github.com/jacoblockett/voidpass/internal/ui"
+	"github.com/spf13/pflag"
 )
 
 // App holds wired dependencies for running the VoidPass CLI cleanly in
@@ -22,6 +23,7 @@ type App struct {
 	Stderr          io.Writer
 	Prompter        ui.Prompter
 	CopyToClipboard func(string) error
+	OpenInExplorer  func(string) error
 	StorePath       string
 	Argon2Params    crypto.Argon2Params
 	InitialChaff    int
@@ -48,6 +50,7 @@ func NewDefaultApp() *App {
 		Stderr:          os.Stderr,
 		Prompter:        ui.NewHuhPrompter(os.Stdin),
 		CopyToClipboard: clipboard.Write,
+		OpenInExplorer:  openInSystemExplorer,
 		Argon2Params:    crypto.DefaultArgon2Params(),
 		InitialChaff:    store.DefaultInitialChaff,
 		Now:             time.Now,
@@ -68,11 +71,11 @@ func (a *App) now() time.Time {
 	return time.Now()
 }
 
-// Run dispatches vp CLI arguments. Esc / Ctrl+C inside interactive prompts exits
-// cleanly with nil error.
+// Run dispatches vp CLI arguments. Esc / Ctrl+C inside interactive prompts and
+// --help requests exit cleanly with nil error.
 func (a *App) Run(args []string) error {
 	err := a.runInternal(args)
-	if errors.Is(err, ui.ErrExit) || errors.Is(err, ui.ErrBack) {
+	if errors.Is(err, ui.ErrExit) || errors.Is(err, ui.ErrBack) || errors.Is(err, pflag.ErrHelp) {
 		return nil
 	}
 	return err
@@ -125,6 +128,8 @@ func (a *App) runInternal(args []string) error {
 		return a.cmdImport(args[1:])
 	case "generate", "gen":
 		return a.cmdGenerate(args[1:])
+	case "store":
+		return a.cmdStore(args[1:])
 	default:
 		return a.cmdDerive(args)
 	}
@@ -145,6 +150,8 @@ func (a *App) runInteractiveHome() error {
 		switch action {
 		case "derive":
 			err = a.runInteractiveDerive(false)
+		case "quickgen":
+			err = a.runInteractiveQuickGen()
 		case "totp":
 			err = a.runInteractiveDerive(true)
 		case "site":
@@ -256,6 +263,19 @@ func (a *App) runInteractiveRulesetMenu() error {
 	}
 }
 
+func (a *App) runInteractiveQuickGen() error {
+	a.setBackEnabled(a.backDepth > 0)
+	lengthStr, err := a.Prompter.Input("What length of password would you like to generate?", false)
+	if err != nil {
+		return err
+	}
+	var args []string
+	if lengthStr != "" {
+		args = append(args, "-l", lengthStr)
+	}
+	return a.cmdGenerate(args)
+}
+
 func (a *App) runInteractiveStoreMenu() error {
 	for {
 		a.setBackEnabled(a.backDepth > 0)
@@ -264,6 +284,7 @@ func (a *App) runInteractiveStoreMenu() error {
 			"Export selected sites",
 			"Export rulesets only",
 			"Import store",
+			"Open in explorer",
 		})
 		if err != nil {
 			return err
@@ -272,24 +293,30 @@ func (a *App) runInteractiveStoreMenu() error {
 		switch choice {
 		case "Export full store":
 			a.setBackEnabled(true)
-			out, pErr := a.Prompter.Input("Where would you like to save the export file?", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the export file?", false)
 			if pErr != nil {
 				err = pErr
-			} else {
+			} else if out != "" {
 				err = a.cmdExport([]string{"-o", out})
+			} else {
+				err = a.cmdExport(nil)
 			}
 		case "Export selected sites":
 			err = a.runInteractiveSelectiveExport()
 		case "Export rulesets only":
 			a.setBackEnabled(true)
-			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", true)
+			out, pErr := a.Prompter.Input("Where would you like to save the rulesets export?", false)
 			if pErr != nil {
 				err = pErr
-			} else {
+			} else if out != "" {
 				err = a.cmdExport([]string{"--rulesets-only", "-o", out})
+			} else {
+				err = a.cmdExport([]string{"--rulesets-only"})
 			}
 		case "Import store":
 			err = a.cmdImport(nil)
+		case "Open in explorer":
+			err = a.cmdStore(nil)
 		}
 		pop()
 		if errors.Is(err, ui.ErrBack) {
@@ -314,7 +341,7 @@ func (a *App) runInteractiveSelectiveExport() error {
 			step = 1
 		case 1:
 			a.setBackEnabled(true)
-			val, err := a.Prompter.Input("Where would you like to save the export file?", true)
+			val, err := a.Prompter.Input("Where would you like to save the export file?", false)
 			if errors.Is(err, ui.ErrBack) {
 				step = 0
 				continue
@@ -331,7 +358,9 @@ func (a *App) runInteractiveSelectiveExport() error {
 					args = append(args, p)
 				}
 			}
-			args = append(args, "-o", out)
+			if out != "" {
+				args = append(args, "-o", out)
+			}
 			pop := a.pushBackDepth()
 			err := a.cmdExport(args)
 			pop()
@@ -491,7 +520,8 @@ Site Commands:
   vp update site <address> [identifier] [site flags...] [--append-note] [--clear-*]
   vp delete site <address> [identifier]
 
-Portability:
+Portability & Store:
   vp export [address...] [-o file] [--rulesets-only]
-  vp import <file> [--overwrite]`)
+  vp import <file> [--overwrite]
+  vp store`)
 }

@@ -10,7 +10,7 @@ import (
 
 func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	// With 0 custom rulesets, Name is idx 0, Ruleset (idx 3) and divider are disabled.
-	m := newSiteMenuModel("example.com", SitePromptInput{}, nil, "", true, "")
+	m := newPickerModel("Select a field to edit for example.com:", buildSiteMenuItems(SitePromptInput{}, nil), "", "edit", true, "")
 	if m.items[m.cursor].key != "name" {
 		t.Fatalf("expected initial cursor on name, got %q", m.items[m.cursor].key)
 	}
@@ -28,7 +28,7 @@ func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	}
 
 	// With custom rulesets available, default Ruleset must have empty hint (never "default").
-	mWithRS := newSiteMenuModel("example.com", SitePromptInput{}, []string{"bank"}, "", false, "")
+	mWithRS := newPickerModel("Select a field to edit for example.com:", buildSiteMenuItems(SitePromptInput{}, []string{"bank"}), "", "edit", false, "")
 	for _, it := range mWithRS.items {
 		if it.key == "ruleset" && it.hint != "" {
 			t.Fatalf("expected empty hint for default ruleset, got %q", it.hint)
@@ -143,7 +143,7 @@ func TestRulesetMenuUnprefilledAndWrapAround(t *testing.T) {
 	if items[0].hint != "" || items[1].hint != "" || items[2].hint != "" {
 		t.Fatalf("expected unprefilled empty hints on new ruleset, got %+v", items)
 	}
-	m := newRulesetMenuModel("Configure ruleset:", items, "", false, "")
+	m := newPickerModel("Configure ruleset:", items, "", "select", false, "")
 	if m.items[m.cursor].key != "length" {
 		t.Fatalf("expected cursor on length, got %q", m.items[m.cursor].key)
 	}

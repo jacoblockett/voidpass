@@ -61,7 +61,6 @@ func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
 
 func (a *App) cmdCreateSite(args []string) error {
 	fs := pflag.NewFlagSet("create site", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		nameFlag     string
@@ -83,6 +82,15 @@ func (a *App) cmdCreateSite(args []string) error {
 	fs.StringArrayVarP(&recoveryList, "recovery", "c", nil, "2FA recovery codes (comma-separated or repeatable)")
 	fs.StringVarP(&totpFlag, "totp", "t", "", "TOTP secret or otpauth:// URI")
 	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
+	a.configureFlagSet(
+		fs,
+		"vp create site <address> [identifier] [flags]",
+		"Create an encrypted local profile for a site.",
+		[]argDoc{
+			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "identifier", Desc: "Optional username or email to prefill."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -300,7 +308,15 @@ func (a *App) cmdCreateSite(args []string) error {
 
 func (a *App) cmdGetSite(args []string) error {
 	fs := pflag.NewFlagSet("get site", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
+	a.configureFlagSet(
+		fs,
+		"vp get site <address> [identifier]",
+		"Display stored metadata for a site profile.",
+		[]argDoc{
+			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+		},
+	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -398,7 +414,6 @@ func (a *App) cmdGetSite(args []string) error {
 
 func (a *App) cmdUpdateSite(args []string) error {
 	fs := pflag.NewFlagSet("update site", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
 
 	var (
 		nameFlag           string
@@ -442,6 +457,15 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearExpires, "clear-expires", false, "clear expiration interval")
 	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
 	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
+	a.configureFlagSet(
+		fs,
+		"vp update site <address> [identifier] [flags]",
+		"Update fields on an existing site profile.",
+		[]argDoc{
+			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+		},
+	)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -834,7 +858,15 @@ func changedGenerationSummary(oldP, newP crypto.EnvelopePayload, oldRS, newRS st
 
 func (a *App) cmdDeleteSite(args []string) error {
 	fs := pflag.NewFlagSet("delete site", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
+	a.configureFlagSet(
+		fs,
+		"vp delete site <address> [identifier]",
+		"Delete one or more local site profiles and overwrite their rows with chaff.",
+		[]argDoc{
+			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "identifier", Desc: "Optional profile name, username, or email."},
+		},
+	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

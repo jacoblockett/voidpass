@@ -28,7 +28,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,prompts,site_editor,ruleset_editor}.go. Root syntax: vp \u003caddress\u003e [identifier] [flags]; quick-gen utility: vp generate [-l N] [-p] (alias gen, default length 12 alphanumeric, no master password/store). Site info (--info / get site) shows bare normalized Site (no parenthetical suffix), optional Name row, plain notice if unstored, omits default ruleset and never-rotated, keeps Expires countdown/overdue, auto-aligned via writeAlignedKV. SiteEditor includes Name/Username/Email, hides default Ruleset hint, enforces \u003e=1 of Name/Username/Email, and loops back preserving edits on conflict errors. Any update affecting password generation (username, email, or bound ruleset) triggers the 3-choice password-change dialog. RulesetEditor uses unified preset labels (Alphanumeric + symbols, Alphanumeric, Uppercase + Lowercase letters, Uppercase letters, Lowercase letters, Numbers, Symbols, Custom character set) and a step-by-step live-sentence constraint builder starting on All allowed characters. Help omits alias call-outs and unnecessary parentheticals.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,picker,prompts,site_editor,ruleset_editor}.go. Root menu includes Generate password, Generate quick password, Generate TOTP, Manage sites, Manage rulesets, Manage store (with Open in explorer at bottom). Every subcommand configures full help (Usage, summary, Arguments, Flags) via configureFlagSet in help.go and App.Run suppresses pflag.ErrHelp cleanly (exit 0). Added vp store to open ~/.voidpass/store in system file explorer (explorer /select on Windows, open -R on macOS, xdg-open on Linux). pickerModel in picker.go deduplicates SiteEditor and RulesetEditor Bubble Tea menus. All info output auto-aligned via writeAlignedKV.",
       "keywords": [
         "account",
         "aligned-output",
@@ -40,18 +40,22 @@
         "esc",
         "field-getters",
         "generate",
+        "help",
         "huh",
         "info",
         "interactive",
         "live-sentence",
         "multi-select",
         "no-em-dash",
+        "picker",
+        "quickgen",
         "ruleset-editor",
         "ruleset-warning",
         "seed-change",
         "shift-tab",
         "site-editor",
         "stdout",
+        "store-explorer",
         "totp",
         "ux",
         "vp"
@@ -63,7 +67,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T08:52:17Z"
+      "updated_at": "2026-11-27T17:39:32Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -168,13 +172,16 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Implemented in internal/store and internal/cli/commands_transfer.go. VPDB v1 binary format doubles directly as store and export. ExportFull shuffles (and mutates chaff when unlocked); ExportSelective pulls matching lookup_id rows + referenced rulesets padded with \u003e=max(64, found*10) fresh chaff rows; ExportRulesetsOnly sets FlagRulesetsOnly with 0 rows (importable across any store regardless of global_salt). Import adopts incoming header/global_salt when initializing an empty local store, rejects blind row merge across differing global_salts (ErrDifferentGlobalSalt), otherwise merges by lookup_id retaining newer rotated_at (or incoming on --overwrite) and prompts via huh on ruleset conflicts.",
+      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. vp export NEVER writes binary bytes to stdout; when -o is omitted, writes to CWD (./voidpass-export or ./voidpass-rulesets). resolveOutputPath + writeFileAtomic support relative paths, ~ expansion, existing directory targets, automatic parent directory creation, OS path/reserved-name/system-directory validation (Windows CON/NUL/COM/LPT, illegal chars, trailing space/dot, SystemRoot; Unix /proc,/sys,/dev), and active-store overwrite protection. Full export is a re-shuffled, chaff-mutated VPDB snapshot; selective export includes requested sites + referenced rulesets + fresh chaff; --rulesets-only exports rulesets alone.",
       "keywords": [
+        "atomic-write",
         "backup",
         "blind-merge",
         "chaff",
+        "cwd-default",
         "export",
         "import",
+        "path-validation",
         "portability",
         "sync"
       ],
@@ -183,7 +190,7 @@
         "internal/cli/commands_transfer.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-26T19:52:19Z"
+      "updated_at": "2026-11-27T17:39:32Z"
     },
     "project-overview": {
       "id": "project-overview",

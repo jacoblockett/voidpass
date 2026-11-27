@@ -104,17 +104,19 @@ If `update site` changes anything that can affect password generation (username,
 
 `delete site` overwrites the site row with chaff and reverts the site to stateless derivation.
 
-## Export & Import
+## Export, Import & Store
 
 ```text
 vp export [address...] [-o <file>] [--rulesets-only]
 vp import <file> [--overwrite]
+vp store
 ```
 
-- `vp export` writes the full store (to `stdout` if `-o` is omitted).
-- `vp export example.com other.com -o subset` exports only those sites, padded with fresh chaff.
-- `vp export --rulesets-only -o rulesets` exports only named rulesets.
+- `vp export` saves a full export to `./voidpass-export` in your current directory when `-o` is omitted (missing parent directories for `-o` are created automatically).
+- `vp export example.com other.com -o backups/subset` exports only those sites, padded with fresh chaff.
+- `vp export --rulesets-only` exports only named rulesets (defaults to `./voidpass-rulesets`).
 - `vp import <file>` merges rows by keeping newer rotations, and prompts on ruleset conflicts unless `--overwrite` is passed.
+- `vp store` opens your local store location in the system file explorer.
 
 ## Duration Formats
 
