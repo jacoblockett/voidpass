@@ -16,7 +16,7 @@ func testParams() crypto.Argon2Params {
 
 func TestStoreSaveLoadUpsertDeleteAndChaff(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "store.vpdb")
+	path := filepath.Join(dir, "store")
 
 	st, err := New(testParams(), 40)
 	if err != nil {

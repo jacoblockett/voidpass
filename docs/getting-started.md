@@ -4,8 +4,20 @@
 
 ## Stateless vs. Local State
 
-- **Stateless (default):** Running `vp github.com <master_password>` derives a password from your master password and `github.com`, copies it to your clipboard, and writes nothing to disk. You get the same password on any machine with zero files.
-- **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store.vpdb` when you rotate a password (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a note, username, email, or expiry never changes an unrotated site's password.
+- **Stateless (default):** Running `vp example.com` (or `vp example.com admin`) prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.
+- **Local recipes (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save site data (`create site` / `update site`). Adding a username, email, note, or expiry never changes an unrotated site's password.
+
+## Profiles (Recommended)
+
+You can pass an optional case-sensitive `[profile]` (such as a username, email, or label) after the site address:
+
+```bash
+vp zoom.us studio1
+vp zoom.us studio2
+```
+
+- Each profile is mixed into the password derivation seed, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
+- When you save local site data, each `(address, profile)` pair gets its own independent recipe in `~/.voidpass/store`.
 
 ## Built-In Default Ruleset
 
@@ -24,17 +36,17 @@ Addresses are normalized before derivation or lookup so full browser URLs collap
 
 | Input | Normalized Key |
 | --- | --- |
-| `https://www.github.com/` | `github.com` |
-| `GITHUB.COM` | `github.com` |
-| `https://admin.github.com` | `admin.github.com` |
-| `https://www.github.com/login/?ref=nav` | `github.com/login` |
+| `https://www.example.com/` | `example.com` |
+| `EXAMPLE.COM` | `example.com` |
+| `https://admin.example.com` | `admin.example.com` |
+| `https://www.example.com/login/?ref=nav` | `example.com/login` |
 
 ## Interactive Prompts & Stdin
 
-If you omit any required argument (such as `<master_password>`, `<address>`, or a ruleset name), or run bare `vp`, VoidPass opens an interactive terminal prompt.
-
-You can also pipe your master password over `stdin` when omitting it from the command line:
+Master passwords are never passed as command-line arguments. VoidPass always prompts with hidden input in interactive terminals, or reads from `stdin` when piped:
 
 ```bash
-printf '%s' "$MASTER_PASSWORD" | vp github.com
+printf '%s' "$MASTER_PASSWORD" | vp example.com admin
 ```
+
+Run bare `vp` (or omit any required argument) to use the interactive menu. Press `Backspace` to go back and `Esc` to exit.

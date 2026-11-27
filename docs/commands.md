@@ -2,37 +2,43 @@
 
 [Back to User Guide](README.md)
 
-Omit any required argument (or run bare `vp`) to be prompted interactively.
+Master passwords are always requested via a masked prompt (or piped via `stdin`). Run bare `vp` or omit required arguments for interactive prompts (`Backspace` goes back, `Esc` exits).
 
-## Password & TOTP Lookup
+## Password, TOTP & Field Lookup
 
 ```text
-vp <address> <master_password> [flags]
+vp <address> [profile] [flags]
 ```
 
-Automatically applies any bound ruleset, rotation salt, and expiration check stored for `<address>`. Copies the result to the clipboard by default.
+Automatically applies any bound ruleset, rotation salt, saved legacy password, and expiration check stored for `<address>` (and optional case-sensitive `[profile]`). Copies the result to the clipboard by default.
 
 | Flag | Short | Description |
 | --- | --- | --- |
-| `--ruleset <name>` | `-r` | Override the ruleset for this lookup only. |
-| `--rotate`, `--rot` | | Generate a new rotation salt, reset expiry timer, and copy the new password. |
+| `--ruleset <name>` | `-r` | Override the ruleset for this derivation only. |
+| `--rotate`, `--rot` | | Generate a new rotation salt (deletes any saved legacy password), reset expiry timer, and copy the new derived password. |
 | `--expires <duration>` | `-e` | Set or update rotation interval (`14d`, `6w`, `2mo`, `1y`). |
-| `--totp` | `-t` | Generate the site's live TOTP code instead of a password and show how long it stays valid. |
-| `--info` | `-i` | Display stored site metadata (bound ruleset, expiry, username, email, notes, recovery codes). |
-| `--print` | `-p` | Print the password (or TOTP code with `-t`) to `stdout`. |
-| `--store <path>` | | Override store path (default `~/.voidpass/store.vpdb`; also supports `VOIDPASS_STORE` / `VOIDPASS_HOME`). |
+| `--username` | `-u` | Pull stored username. |
+| `--email` | `-m` | Pull stored email. |
+| `--note` | `-n` | Pull stored note. |
+| `--recovery` | `-c` | Pull stored 2FA recovery codes. |
+| `--totp` | `-t` | Generate live TOTP code and show remaining validity seconds. |
+| `--info` | `-i` | Display all stored site metadata. |
+| `--print` | `-p` | Print the result to `stdout`. |
+| `--store <path>` | | Override store path (default `~/.voidpass/store`; also supports `VOIDPASS_STORE` / `VOIDPASS_HOME`). |
 
-If a password is past its expiration interval, `vp` still derives and copies it and prints a reminder to `stderr`.
+Passing a single field flag (`-u`, `-m`, `-n`, `-c`, `-t`) copies it to the clipboard (or prints it with `-p`). Passing multiple field flags prints labeled lines to `stdout`.
+
+If a password is past its expiration interval, `vp` still returns it and prints a reminder to `stderr`.
 
 ### Examples
 
 ```bash
-vp github.com <master_password>
-vp github.com <master_password> -p
-vp github.com <master_password> --rotate --expires 90d
-vp github.com <master_password> -t
-vp github.com <master_password> -t -p
-vp github.com <master_password> --info
+vp example.com admin
+vp example.com admin -p
+vp example.com admin --rotate --expires 90d
+vp example.com admin -u
+vp example.com admin -t -p
+vp example.com admin --info
 ```
 
 ## Rulesets
@@ -40,9 +46,9 @@ vp github.com <master_password> --info
 ```text
 vp create ruleset <name> [flags]
 vp get ruleset <name>
-vp list rulesets                                    # alias: ls
-vp update ruleset <name> <master_password> [flags]
-vp delete ruleset <name> <master_password> [--force] # alias: rm
+vp list rulesets                       # alias: ls
+vp update ruleset <name> [flags]
+vp delete ruleset <name> [--force]     # alias: rm
 ```
 
 | Flag | Short | Description |
@@ -53,37 +59,38 @@ vp delete ruleset <name> <master_password> [--force] # alias: rm
 | `--at-least <N:set>` | `-a` | Repeatable. Require at least `N` characters from a class or literal string. |
 | `--at-most <N:set>` | `-x` | Repeatable. Allow at most `N` characters from a class or literal string. |
 | `--ban <chars>` | `-b` | Exclude specific characters (shorthand for `--at-most 0:<chars>`). |
-| `--force` | | Skip reference warning on `update`, or delete referenced ruleset on `delete` (reverting sites to default). |
+| `--force` | | Skip reference confirmation on `update`, or delete referenced ruleset on `delete` (reverting sites to default). |
 
 ## Sites
 
 ```text
-vp create site <address> <master_password> [flags]
-vp get site <address> <master_password>
-vp update site <address> <master_password> [flags]
-vp delete site <address> <master_password>          # alias: rm
+vp create site <address> [profile] [flags]
+vp get site <address> [profile]
+vp update site <address> [profile] [flags]
+vp delete site <address> [profile]     # alias: rm
 ```
 
 There is no `vp list sites` command because VoidPass never stores plaintext site addresses on disk.
 
 | Flag | Short | Description |
 | --- | --- | --- |
-| `--ruleset <name>` | `-r` | Bind a named ruleset to `<address>`. |
+| `--ruleset <name>` | `-r` | Bind a named ruleset to the site. |
 | `--expires <duration>` | `-e` | Set rotation interval (`14d`, `6w`, `2mo`, `1y`). |
 | `--username <text>` | `-u` | Store account username. |
 | `--email <text>` | `-m` | Store account email address. |
 | `--note <text>` | `-n` | Store or replace note (use `@path/to/file` to read from a file). |
 | `--recovery <codes>` | `-c` | Store 2FA recovery codes (comma-separated or repeatable). |
-| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <address> <master_password> -t`). |
+| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <address> [profile] -t`). |
+| `--save-password` | | Save an existing password for this site (warns and prompts with masked input). Returned instead of deriving until rotated. |
 
 Extra flags on `update site`:
 
 - `--append-note <text>` / `--clear-note`
 - `--add-recovery <codes>` / `--clear-recovery`
 - `--clear-username` / `--clear-email` / `--clear-totp`
-- `--clear-ruleset` / `--clear-expires`
+- `--clear-ruleset` / `--clear-expires` / `--clear-saved-password`
 
-`delete site` overwrites the site row with chaff and reverts `<address>` to stateless derivation.
+`delete site` overwrites the site row with chaff and reverts the site to stateless derivation.
 
 ## Export & Import
 
@@ -93,8 +100,8 @@ vp import <file> [--overwrite]
 ```
 
 - `vp export` writes the full store (to `stdout` if `-o` is omitted).
-- `vp export github.com proton.me -o subset.vpdb` exports only those sites, padded with fresh chaff.
-- `vp export --rulesets-only -o rulesets.vpdb` exports only named rulesets.
+- `vp export example.com other.com -o subset` exports only those sites, padded with fresh chaff.
+- `vp export --rulesets-only -o rulesets` exports only named rulesets.
 - `vp import <file>` merges rows by keeping newer rotations, and prompts on ruleset conflicts unless `--overwrite` is passed.
 
 ## Duration Formats

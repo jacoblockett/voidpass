@@ -19,11 +19,9 @@ func (a *App) cmdExport(args []string) error {
 	var (
 		outFile      string
 		rulesetsOnly bool
-		masterPW     string
 	)
 	fs.StringVarP(&outFile, "out", "o", "", "output file path (defaults to stdout)")
 	fs.BoolVar(&rulesetsOnly, "rulesets-only", false, "export only named ruleset definitions")
-	fs.StringVar(&masterPW, "master", "", "master password (required for selective address export)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -46,11 +44,9 @@ func (a *App) cmdExport(args []string) error {
 			return err
 		}
 	case len(addresses) > 0:
-		if masterPW == "" {
-			masterPW, err = a.Prompter.MasterPassword("Master password (to locate selected sites)")
-			if err != nil {
-				return err
-			}
+		masterPW, err := a.Prompter.MasterPassword("Master password")
+		if err != nil {
+			return err
 		}
 		keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 		if err != nil {
@@ -105,7 +101,7 @@ func (a *App) cmdImport(args []string) error {
 		inFile = strings.TrimSpace(fs.Arg(0))
 	} else {
 		var err error
-		inFile, err = a.Prompter.Input("Export file path to import", "backup.vpdb", true)
+		inFile, err = a.Prompter.Input("Export file path to import", "backup", true)
 		if err != nil {
 			return err
 		}
@@ -134,7 +130,6 @@ func (a *App) cmdImport(args []string) error {
 
 	adoptHeader := !existed
 	if adoptHeader && (incoming.Header.Flags&store.FlagRulesetsOnly) == 0 {
-		// Adopting incoming store directly: drop freshly seeded chaff rows so we don't duplicate chaff.
 		st.Rows = nil
 	}
 

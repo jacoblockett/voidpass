@@ -28,7 +28,7 @@ type App struct {
 	Now             func() time.Time
 }
 
-// NewDefaultApp creates a production VoidPass CLI instance using ~/.voidpass/store.vpdb.
+// NewDefaultApp creates a production VoidPass CLI instance using ~/.voidpass/store.
 func NewDefaultApp() *App {
 	return &App{
 		Stdin:           os.Stdin,
@@ -56,8 +56,17 @@ func (a *App) now() time.Time {
 	return time.Now()
 }
 
-// Run dispatches vp CLI arguments.
+// Run dispatches vp CLI arguments. Esc / Ctrl+C inside interactive prompts exits
+// cleanly with nil error.
 func (a *App) Run(args []string) error {
+	err := a.runInternal(args)
+	if errors.Is(err, ui.ErrExit) || errors.Is(err, ui.ErrBack) {
+		return nil
+	}
+	return err
+}
+
+func (a *App) runInternal(args []string) error {
 	// Extract optional global --store <path> flag anywhere before "--".
 	var filtered []string
 	for i := 0; i < len(args); i++ {
@@ -109,43 +118,196 @@ func (a *App) Run(args []string) error {
 }
 
 func (a *App) runInteractiveHome() error {
-	action, err := a.Prompter.RootAction()
-	if err != nil {
+	for {
+		action, err := a.Prompter.RootAction()
+		if err != nil {
+			if errors.Is(err, ui.ErrExit) {
+				return nil
+			}
+			return err
+		}
+
+		switch action {
+		case "derive":
+			err = a.runInteractiveDerive(false)
+		case "totp":
+			err = a.runInteractiveDerive(true)
+		case "site":
+			err = a.runInteractiveSiteMenu()
+		case "ruleset":
+			err = a.runInteractiveRulesetMenu()
+		case "store":
+			err = a.runInteractiveStoreMenu()
+		}
+
+		if errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		if errors.Is(err, ui.ErrExit) {
+			return nil
+		}
 		return err
 	}
-	switch action {
-	case "derive":
-		return a.cmdDerive(nil)
-	case "totp":
-		return a.cmdDerive([]string{"--totp"})
-	case "site":
-		sub, err := a.Prompter.Select("Site action", []string{"create", "get", "update", "delete"})
+}
+
+func (a *App) runInteractiveDerive(totpOnly bool) error {
+	var rawAddr, profile string
+	step := 0
+	for {
+		switch step {
+		case 0:
+			var err error
+			rawAddr, err = a.Prompter.Address("Site address")
+			if err != nil {
+				return err
+			}
+			step = 1
+		case 1:
+			var err error
+			profile, err = a.Prompter.Profile("Profile")
+			if errors.Is(err, ui.ErrBack) {
+				step = 0
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			args := []string{rawAddr}
+			if profile != "" {
+				args = append(args, profile)
+			}
+			if totpOnly {
+				args = append(args, "--totp")
+			}
+			err = a.cmdDerive(args)
+			if errors.Is(err, ui.ErrBack) {
+				step = 1
+				continue
+			}
+			return err
+		}
+	}
+}
+
+func (a *App) runInteractiveSiteMenu() error {
+	for {
+		choice, err := a.Prompter.Select("Manage sites", []string{
+			"Create site",
+			"Inspect site",
+			"Update site",
+			"Delete site",
+		})
 		if err != nil {
 			return err
 		}
-		return a.dispatchVerbNoun(sub, []string{"site"})
-	case "site-info":
-		return a.cmdDerive([]string{"--info"})
-	case "ruleset":
-		sub, err := a.Prompter.Select("Ruleset action", []string{"list", "create", "get", "update", "delete"})
+		switch choice {
+		case "Create site":
+			err = a.cmdCreateSite(nil)
+		case "Inspect site":
+			err = a.cmdGetSite(nil)
+		case "Update site":
+			err = a.cmdUpdateSite(nil)
+		case "Delete site":
+			err = a.cmdDeleteSite(nil)
+		}
+		if errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
+	}
+}
+
+func (a *App) runInteractiveRulesetMenu() error {
+	for {
+		choice, err := a.Prompter.Select("Manage rulesets", []string{
+			"List rulesets",
+			"View ruleset",
+			"Create ruleset",
+			"Update ruleset",
+			"Delete ruleset",
+		})
 		if err != nil {
 			return err
 		}
-		if sub == "list" {
-			return a.cmdListRulesets(nil)
+		switch choice {
+		case "List rulesets":
+			err = a.cmdListRulesets(nil)
+		case "View ruleset":
+			err = a.cmdGetRuleset(nil)
+		case "Create ruleset":
+			err = a.cmdCreateRuleset(nil)
+		case "Update ruleset":
+			err = a.cmdUpdateRuleset(nil)
+		case "Delete ruleset":
+			err = a.cmdDeleteRuleset(nil)
 		}
-		return a.dispatchVerbNoun(sub, []string{"ruleset"})
-	case "transfer":
-		sub, err := a.Prompter.Select("Store transfer action", []string{"export", "import"})
+		if errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
+	}
+}
+
+func (a *App) runInteractiveStoreMenu() error {
+	for {
+		choice, err := a.Prompter.Select("Manage store", []string{
+			"Export full store",
+			"Export selected sites",
+			"Export rulesets only",
+			"Import store",
+		})
 		if err != nil {
 			return err
 		}
-		if sub == "export" {
-			return a.cmdExport(nil)
+		switch choice {
+		case "Export full store":
+			out, pErr := a.Prompter.Input("Export destination file", "backup", true)
+			if errors.Is(pErr, ui.ErrBack) {
+				continue
+			}
+			if pErr != nil {
+				return pErr
+			}
+			err = a.cmdExport([]string{"-o", out})
+		case "Export selected sites":
+			addrsRaw, pErr := a.Prompter.Input("Site addresses (comma-separated)", "example.com", true)
+			if errors.Is(pErr, ui.ErrBack) {
+				continue
+			}
+			if pErr != nil {
+				return pErr
+			}
+			out, pErr := a.Prompter.Input("Export destination file", "subset", true)
+			if errors.Is(pErr, ui.ErrBack) {
+				continue
+			}
+			if pErr != nil {
+				return pErr
+			}
+			var args []string
+			for _, part := range strings.Split(addrsRaw, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					args = append(args, p)
+				}
+			}
+			args = append(args, "-o", out)
+			err = a.cmdExport(args)
+		case "Export rulesets only":
+			out, pErr := a.Prompter.Input("Export destination file", "rulesets", true)
+			if errors.Is(pErr, ui.ErrBack) {
+				continue
+			}
+			if pErr != nil {
+				return pErr
+			}
+			err = a.cmdExport([]string{"--rulesets-only", "-o", out})
+		case "Import store":
+			err = a.cmdImport(nil)
 		}
-		return a.cmdImport(nil)
-	default:
-		return nil
+		if errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
 	}
 }
 
@@ -212,8 +374,8 @@ func (a *App) dispatchList(args []string) error {
 	}
 }
 
-// loadStoreIfExists returns (store, true, nil) if the store file exists, or
-// (nil, false, nil) if it does not exist yet.
+// loadStoreIfExists returns (store, path, true, nil) if the store file exists, or
+// (nil, path, false, nil) if it does not exist yet.
 func (a *App) loadStoreIfExists() (*store.Store, string, bool, error) {
 	p, err := a.storePath()
 	if err != nil {
@@ -229,8 +391,7 @@ func (a *App) loadStoreIfExists() (*store.Store, string, bool, error) {
 	return st, p, true, nil
 }
 
-// loadOrInitStore loads the existing store or initializes a new one in memory
-// (caller saves to disk when ready).
+// loadOrInitStore loads the existing store or initializes a new one in memory.
 func (a *App) loadOrInitStore() (*store.Store, string, bool, error) {
 	st, p, existed, err := a.loadStoreIfExists()
 	if err != nil {
@@ -250,32 +411,37 @@ func (a *App) printHelp() {
 	fmt.Fprintln(a.Stdout, `VoidPass (vp) - semi-stateless CLI password manager
 
 Usage:
-  vp <address> <master_password> [flags]
+  vp <address> [profile] [flags]
   vp <command> [args] [flags]
 
-Omit any required argument (or run bare vp) for interactive prompts.
+Master password is always requested via masked prompt (or piped via stdin).
+Run bare vp or omit required arguments for interactive prompts.
 
 Root Flags:
   -r, --ruleset <name>      Override ruleset for this derivation
-      --rotate, --rot       Rotate site salt and copy new password
+      --rotate, --rot       Rotate salt (clears any saved password) and copy new password
   -e, --expires <duration>  Set rotation interval (14d, 6w, 2mo, 1y)
+  -u, --username            Retrieve stored username
+  -m, --email               Retrieve stored email
+  -n, --note                Retrieve stored note
+  -c, --recovery            Retrieve stored 2FA recovery codes
   -t, --totp                Generate live TOTP code instead of password
-  -i, --info                Display stored site metadata
-  -p, --print               Print password (or TOTP code with -t) to stdout
-      --store <path>        Override store path (default ~/.voidpass/store.vpdb)
+  -i, --info                Display all stored site metadata
+  -p, --print               Print output to stdout
+      --store <path>        Override store path (default ~/.voidpass/store)
 
 Ruleset Commands:
   vp create ruleset <name> [-l N] [-c preset|chars] [-s N] [-a N:set]... [-x N:set]... [-b chars]
   vp get ruleset <name>
   vp list rulesets          (alias: ls)
-  vp update ruleset <name> <master_password> [constraint flags...] [--force]
-  vp delete ruleset <name> <master_password> [--force]  (alias: rm)
+  vp update ruleset <name> [constraint flags...] [--force]
+  vp delete ruleset <name> [--force]  (alias: rm)
 
 Site Commands:
-  vp create site <address> <master_password> [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp]
-  vp get site <address> <master_password>
-  vp update site <address> <master_password> [site flags...] [--append-note] [--clear-*]
-  vp delete site <address> <master_password>  (alias: rm)
+  vp create site <address> [profile] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get site <address> [profile]
+  vp update site <address> [profile] [site flags...] [--append-note] [--clear-*]
+  vp delete site <address> [profile]  (alias: rm)
 
 Portability:
   vp export [address...] [-o file] [--rulesets-only]

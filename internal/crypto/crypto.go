@@ -133,6 +133,7 @@ type EnvelopePayload struct {
 	Note          string   `json:"n,omitempty"`
 	RecoveryCodes []string `json:"c,omitempty"`
 	TOTP          string   `json:"t,omitempty"`
+	SavedPassword string   `json:"p,omitempty"`
 }
 
 // SealEnvelope serializes payload, pads it with random bytes to exactly 1,024

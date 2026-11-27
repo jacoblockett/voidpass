@@ -59,20 +59,20 @@ type Store struct {
 	Rows     []Row
 }
 
-// DefaultPath resolves ~/.voidpass/store.vpdb via os.UserHomeDir(), respecting
+// DefaultPath resolves ~/.voidpass/store via os.UserHomeDir(), respecting
 // VOIDPASS_STORE or VOIDPASS_HOME environment overrides.
 func DefaultPath() (string, error) {
 	if p := strings.TrimSpace(os.Getenv("VOIDPASS_STORE")); p != "" {
 		return p, nil
 	}
 	if h := strings.TrimSpace(os.Getenv("VOIDPASS_HOME")); h != "" {
-		return filepath.Join(h, "store.vpdb"), nil
+		return filepath.Join(h, "store"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".voidpass", "store.vpdb"), nil
+	return filepath.Join(home, ".voidpass", "store"), nil
 }
 
 // New initializes a fresh Store with a random global_salt and initialChaff decoy rows.

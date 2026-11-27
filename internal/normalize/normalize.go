@@ -62,3 +62,28 @@ func Address(raw string) (string, error) {
 
 	return host + p, nil
 }
+
+// Profile trims surrounding whitespace while preserving case sensitivity.
+func Profile(raw string) string {
+	return strings.TrimSpace(raw)
+}
+
+// Key joins a normalized site address and optional case-sensitive profile into
+// the canonical key used for blind indexing and deterministic derivation.
+// When profile is empty, Key returns normalizedAddr unchanged.
+func Key(normalizedAddr, profile string) string {
+	p := Profile(profile)
+	if p == "" {
+		return normalizedAddr
+	}
+	return normalizedAddr + "\x00" + p
+}
+
+// DisplayLabel formats a site address and optional profile for human output.
+func DisplayLabel(normalizedAddr, profile string) string {
+	p := Profile(profile)
+	if p == "" {
+		return normalizedAddr
+	}
+	return normalizedAddr + " (" + p + ")"
+}

@@ -53,7 +53,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		return err
 	}
 	if _, exists := st.Rulesets[name]; exists {
-		return fmt.Errorf("ruleset %q already exists (use `vp update ruleset %s`)", name, name)
+		return fmt.Errorf("ruleset %q already exists", name)
 	}
 
 	anyFlag := fs.Changed("length") || fs.Changed("charset") || fs.Changed("same-char-max") ||
@@ -164,7 +164,6 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		atMostList  []string
 		banChars    string
 		force       bool
-		masterPW    string
 	)
 	fs.IntVarP(&length, "length", "l", 0, "exact password length")
 	fs.StringVarP(&charsetSpec, "charset", "c", "", "charset preset or literal characters")
@@ -173,7 +172,6 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "replace maximum constraints N:class|chars")
 	fs.StringVarP(&banChars, "ban", "b", "", "banned characters (adds --at-most 0:<chars>)")
 	fs.BoolVar(&force, "force", false, "update even when active sites reference this ruleset")
-	fs.StringVar(&masterPW, "master", "", "master password (optional, for checking active site references)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -195,9 +193,6 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		if err != nil {
 			return err
 		}
-	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
 	}
 	existing, ok := st.Rulesets[name]
 	if !ok {
@@ -258,13 +253,10 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		return fmt.Errorf("updated ruleset %q is unsatisfiable: %w", name, err)
 	}
 
-	// Check for active site references because changing a ruleset changes derived passwords.
 	if !force {
-		if masterPW == "" {
-			masterPW, err = a.Prompter.MasterPassword("Master password (to verify referenced sites)")
-			if err != nil {
-				return err
-			}
+		masterPW, err := a.Prompter.MasterPassword("Master password")
+		if err != nil {
+			return err
 		}
 		keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 		if err != nil {
@@ -296,12 +288,8 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 	fs := pflag.NewFlagSet("delete ruleset", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
 
-	var (
-		force    bool
-		masterPW string
-	)
+	var force bool
 	fs.BoolVar(&force, "force", false, "delete even if sites reference this ruleset (reverts them to default)")
-	fs.StringVar(&masterPW, "master", "", "master password (optional, for checking active site references)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -323,18 +311,13 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 			return err
 		}
 	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
-	}
 	if _, ok := st.Rulesets[name]; !ok {
 		return fmt.Errorf("ruleset %q not found", name)
 	}
 
-	if masterPW == "" {
-		masterPW, err = a.Prompter.MasterPassword("Master password (to verify referenced sites)")
-		if err != nil {
-			return err
-		}
+	masterPW, err := a.Prompter.MasterPassword("Master password")
+	if err != nil {
+		return err
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {

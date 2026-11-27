@@ -2,15 +2,16 @@
 
 VoidPass (`vp`) is a cross-platform, semi-stateless command-line password manager written in Go.
 
-It derives passwords on the fly from your master password and a site address, without ever saving derived passwords to disk. When a site needs custom password rules, rotation, expiration reminders, or stored account details (username, email, notes, 2FA recovery codes, TOTP), VoidPass saves an obfuscated local recipe in `~/.voidpass/store.vpdb`.
+It derives passwords on the fly from your master password, site address, and optional profile without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local recipe in `~/.voidpass/store`.
 
 ## Features
 
 - **Stateless by default:** Recover passwords anywhere with just your master password and zero files.
-- **No passwords on disk:** Derived passwords are never stored, not even encrypted.
+- **No passwords on disk:** Derived passwords are never stored.
+- **Per-site profiles:** Differentiate multiple accounts on the same site (such as `admin` and `admin1`) with case-sensitive profiles seeded into password derivation.
 - **Custom rulesets:** Reusable rules for exact length, character sets, repetition caps, and minimum/maximum character counts.
 - **Optional encrypted site data:** Store usernames, emails, notes, 2FA recovery codes, and TOTP seeds.
-- **Interactive prompts:** Omit any required argument (or run bare `vp`) to be prompted in the terminal.
+- **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Backspace` goes back, `Esc` exits).
 - **Portable export and merge:** Export full stores, selected sites, or rulesets alone, and merge across devices.
 
 ## Install
@@ -37,51 +38,48 @@ go build -o vp ./cmd/vp
 
 ## Quick Start
 
-Derive a password and copy it to your clipboard (touches zero files if no local recipe exists):
+Derive a password (VoidPass always prompts for your master password with hidden input so it never touches shell history):
 
 ```bash
-vp github.com <master_password>
+vp example.com
+vp example.com admin          # recommended: include a case-sensitive profile
+vp example.com admin -p       # print to stdout instead of only copying
 ```
 
-Print the password to `stdout` instead of only copying it:
+Run bare `vp` for the interactive menu:
 
 ```bash
-vp github.com <master_password> -p
-```
-
-Omit `<master_password>` (or run bare `vp`) for an interactive terminal prompt:
-
-```bash
-vp github.com
 vp
 ```
 
 Rotate a password or add an expiration reminder:
 
 ```bash
-vp github.com <master_password> --rotate
-vp github.com <master_password> --expires 90d
+vp example.com admin --rotate
+vp example.com admin --expires 90d
 ```
 
 Create a custom ruleset and bind it to a site (applied automatically on future lookups):
 
 ```bash
 vp create ruleset bank -l 16 -c alnum-symbols -a 1:upper -a 1:numeric -b '"\<>' -s 2
-vp create site bank.example.com <master_password> -r bank -u jsmith -m j@example.com
+vp create site bank.example.com personal -r bank -u jsmith -m j@example.com
 ```
 
-Query a site's metadata or live TOTP code:
+Pull individual site fields, a live TOTP code, or all metadata:
 
 ```bash
-vp github.com <master_password> --info
-vp github.com <master_password> -t
+vp example.com admin -u       # username
+vp example.com admin -m       # email
+vp example.com admin -t       # live TOTP code + remaining seconds
+vp example.com admin --info   # all stored metadata
 ```
 
 Export and import your local store:
 
 ```bash
-vp export -o backup.vpdb
-vp import backup.vpdb
+vp export -o backup
+vp import backup
 ```
 
 ## Documentation

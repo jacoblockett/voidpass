@@ -18,7 +18,6 @@ build/
 .agk/agk.exe
 
 # Local VoidPass store and export files
-*.vpdb
 *.voidpass
 *.db
 *.db-journal

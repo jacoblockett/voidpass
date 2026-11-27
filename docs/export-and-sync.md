@@ -8,13 +8,13 @@ VoidPass stores are portable across Linux, macOS, and Windows with no machine-sp
 
 ```bash
 # Full store backup
-vp export -o backup.vpdb
+vp export -o backup
 
 # Selected sites only (padded with fresh chaff)
-vp export github.com gitlab.com -o work.vpdb
+vp export example.com corp.example.com -o work
 
 # Named rulesets only (no site rows)
-vp export --rulesets-only -o rulesets.vpdb
+vp export --rulesets-only -o rulesets
 ```
 
 Omit `-o` to write to `stdout`.
@@ -22,7 +22,7 @@ Omit `-o` to write to `stdout`.
 ## Import & Merge
 
 ```bash
-vp import backup.vpdb
+vp import backup
 ```
 
 - On a new machine with no existing store, `vp import` initializes your store from the backup so future syncs merge cleanly.
@@ -31,8 +31,8 @@ vp import backup.vpdb
 
 ## Multi-Device Sync
 
-1. Export on Machine A: `vp export -o sync.vpdb`
-2. Copy `sync.vpdb` to Machine B (USB, cloud drive, Syncthing, `scp`).
-3. Merge on Machine B: `vp import sync.vpdb`
+1. Export on Machine A: `vp export -o sync`
+2. Copy `sync` to Machine B (USB, cloud drive, Syncthing, `scp`).
+3. Merge on Machine B: `vp import sync`
 
 Stateless accounts (unrotated, default ruleset, no attached site data) need no syncing at all.

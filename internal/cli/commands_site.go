@@ -13,6 +13,39 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const savedPasswordWarning = "WARNING: Saving a literal password to disk breaks VoidPass's zero-passwords-on-disk guarantee for this site. Rotate the site later to delete the saved password and switch to derived generation."
+
+func (a *App) promptAddressAndProfile(pos []string, title string) (string, string, error) {
+	if len(pos) >= 1 {
+		prof := ""
+		if len(pos) >= 2 {
+			prof = normalize.Profile(pos[1])
+		}
+		return pos[0], prof, nil
+	}
+	addr, err := a.Prompter.Address(title)
+	if err != nil {
+		return "", "", err
+	}
+	prof, err := a.Prompter.Profile("Profile")
+	if err != nil {
+		return "", "", err
+	}
+	return addr, prof, nil
+}
+
+func (a *App) promptSavedPasswordWithWarning() (string, error) {
+	fmt.Fprintln(a.Stderr, savedPasswordWarning)
+	ok, err := a.Prompter.Confirm("Store this password on disk anyway?", savedPasswordWarning)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("aborted: password was not saved to disk")
+	}
+	return a.Prompter.Secret("Password to save")
+}
+
 func (a *App) cmdCreateSite(args []string) error {
 	fs := pflag.NewFlagSet("create site", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
@@ -25,7 +58,7 @@ func (a *App) cmdCreateSite(args []string) error {
 		noteFlag     string
 		recoveryList []string
 		totpFlag     string
-		masterPW     string
+		savePassword bool
 	)
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "rotation interval (e.g. 90d, 3mo)")
@@ -34,29 +67,22 @@ func (a *App) cmdCreateSite(args []string) error {
 	fs.StringVarP(&noteFlag, "note", "n", "", "encrypted note (prefix @path to read from file)")
 	fs.StringArrayVarP(&recoveryList, "recovery", "c", nil, "2FA recovery codes (comma-separated or repeatable)")
 	fs.StringVarP(&totpFlag, "totp", "t", "", "TOTP secret or otpauth:// URI")
-	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site (prompts masked with warning)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	var rawAddr string
-	if fs.NArg() >= 1 {
-		rawAddr = fs.Arg(0)
-	} else {
-		var err error
-		rawAddr, err = a.Prompter.Address("Site address")
-		if err != nil {
-			return err
-		}
-	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
+	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address")
+	if err != nil {
+		return err
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
 	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, _, err := a.loadOrInitStore()
 	if err != nil {
@@ -64,7 +90,8 @@ func (a *App) cmdCreateSite(args []string) error {
 	}
 
 	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
-		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") || fs.Changed("totp")
+		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") ||
+		fs.Changed("totp") || fs.Changed("save-password")
 
 	var payload crypto.EnvelopePayload
 	if !anyFlag && a.Prompter.IsInteractive() {
@@ -79,6 +106,7 @@ func (a *App) cmdCreateSite(args []string) error {
 		noteFlag = in.Note
 		payload.RecoveryCodes = in.RecoveryCodes
 		totpFlag = in.TOTP
+		savePassword = in.SavePassword
 	} else {
 		payload.RecoveryCodes = parseRecoveryFlags(recoveryList)
 	}
@@ -111,20 +139,26 @@ func (a *App) cmdCreateSite(args []string) error {
 		payload.TOTP = strings.TrimSpace(totpFlag)
 	}
 
-	if masterPW == "" {
-		masterPW, err = a.Prompter.MasterPassword("Master password")
+	if savePassword {
+		savedPW, err := a.promptSavedPasswordWithWarning()
 		if err != nil {
 			return err
 		}
+		payload.SavedPassword = savedPW
+	}
+
+	masterPW, err := a.Prompter.MasterPassword("Master password")
+	if err != nil {
+		return err
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {
 		return err
 	}
 
-	lid := keys.LookupID(normAddr)
+	lid := keys.LookupID(key)
 	if _, _, exists := st.FindRow(lid); exists {
-		return fmt.Errorf("site %q already exists (use `vp update site %s <master_password>`)", normAddr, normAddr)
+		return fmt.Errorf("site %s already exists", label)
 	}
 
 	var rotSalt [crypto.RotSaltSize]byte
@@ -137,69 +171,58 @@ func (a *App) cmdCreateSite(args []string) error {
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Created site recipe for %s.\n", normAddr)
+	fmt.Fprintf(a.Stdout, "Created site recipe for %s.\n", label)
 	return nil
 }
 
 func (a *App) cmdGetSite(args []string) error {
 	fs := pflag.NewFlagSet("get site", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
-	var masterPW string
-	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	var rawAddr string
-	if fs.NArg() >= 1 {
-		rawAddr = fs.Arg(0)
-	} else {
-		var err error
-		rawAddr, err = a.Prompter.Address("Site address")
-		if err != nil {
-			return err
-		}
-	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
+	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address")
+	if err != nil {
+		return err
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
 	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, _, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("no local recipe stored for %s", normAddr)
+		return fmt.Errorf("no local recipe stored for %s", label)
 	}
 
-	if masterPW == "" {
-		masterPW, err = a.Prompter.MasterPassword("Master password")
-		if err != nil {
-			return err
-		}
+	masterPW, err := a.Prompter.MasterPassword("Master password")
+	if err != nil {
+		return err
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {
 		return err
 	}
 
-	lid := keys.LookupID(normAddr)
+	lid := keys.LookupID(key)
 	row, payload, found, err := st.ReadSite(keys, lid)
 	if err != nil {
 		if errors.Is(err, crypto.ErrEnvelopeAuth) {
-			return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normAddr)
+			return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", label)
 		}
 		return err
 	}
 	if !found {
-		return fmt.Errorf("no local recipe stored for %s", normAddr)
+		return fmt.Errorf("no local recipe stored for %s", label)
 	}
 
-	a.renderSiteInfo(normAddr, row, payload)
+	a.renderSiteInfo(normAddr, profile, row, payload)
 	return nil
 }
 
@@ -208,23 +231,24 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.SetOutput(a.Stderr)
 
 	var (
-		rulesetName   string
-		expiresFlag   string
-		usernameFlag  string
-		clearUsername bool
-		emailFlag     string
-		clearEmail    bool
-		noteFlag      string
-		appendNote    string
-		clearNote     bool
-		recoveryList  []string
-		addRecovery   []string
-		clearRecovery bool
-		totpFlag      string
-		clearTOTP     bool
-		clearRuleset  bool
-		clearExpires  bool
-		masterPW      string
+		rulesetName        string
+		expiresFlag        string
+		usernameFlag       string
+		clearUsername      bool
+		emailFlag          string
+		clearEmail         bool
+		noteFlag           string
+		appendNote         string
+		clearNote          bool
+		recoveryList       []string
+		addRecovery        []string
+		clearRecovery      bool
+		totpFlag           string
+		clearTOTP          bool
+		clearRuleset       bool
+		clearExpires       bool
+		savePassword       bool
+		clearSavedPassword bool
 	)
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "set rotation interval")
@@ -242,47 +266,39 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearTOTP, "clear-totp", false, "clear stored TOTP secret")
 	fs.BoolVar(&clearRuleset, "clear-ruleset", false, "unbind custom ruleset (revert to default)")
 	fs.BoolVar(&clearExpires, "clear-expires", false, "clear expiration interval")
-	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site (prompts masked with warning)")
+	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	var rawAddr string
-	if fs.NArg() >= 1 {
-		rawAddr = fs.Arg(0)
-	} else {
-		var err error
-		rawAddr, err = a.Prompter.Address("Site address to update")
-		if err != nil {
-			return err
-		}
-	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
+	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address to update")
+	if err != nil {
+		return err
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
 	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, exists, err := a.loadOrInitStore()
 	if err != nil {
 		return err
 	}
 
-	if masterPW == "" {
-		masterPW, err = a.Prompter.MasterPassword("Master password")
-		if err != nil {
-			return err
-		}
+	masterPW, err := a.Prompter.MasterPassword("Master password")
+	if err != nil {
+		return err
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {
 		return err
 	}
 
-	lid := keys.LookupID(normAddr)
+	lid := keys.LookupID(key)
 	var (
 		rotSalt      [crypto.RotSaltSize]byte
 		rotatedAt    int64
@@ -294,7 +310,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 		row, existingPayload, found, err := st.ReadSite(keys, lid)
 		if err != nil {
 			if errors.Is(err, crypto.ErrEnvelopeAuth) {
-				return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", normAddr)
+				return fmt.Errorf("failed to decrypt site data for %s (wrong master password or corrupted row)", label)
 			}
 			return err
 		}
@@ -314,6 +330,49 @@ func (a *App) cmdUpdateSite(args []string) error {
 			return err
 		}
 		rotatedAt = a.now().Unix()
+	}
+
+	anyFlag := fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
+		fs.Changed("clear-username") || fs.Changed("email") || fs.Changed("clear-email") ||
+		fs.Changed("note") || fs.Changed("append-note") || fs.Changed("clear-note") ||
+		fs.Changed("recovery") || fs.Changed("add-recovery") || fs.Changed("clear-recovery") ||
+		fs.Changed("totp") || fs.Changed("clear-totp") || fs.Changed("clear-ruleset") ||
+		fs.Changed("clear-expires") || fs.Changed("save-password") || fs.Changed("clear-saved-password")
+
+	if !anyFlag && a.Prompter.IsInteractive() {
+		in, err := a.Prompter.SiteBuilder(sortedRulesetNames(st))
+		if err != nil {
+			return err
+		}
+		if in.Ruleset != "" {
+			boundRuleset = in.Ruleset
+		}
+		if in.Expires != "" {
+			sp, err := duration.Parse(in.Expires)
+			if err != nil {
+				return err
+			}
+			payload.Expires = sp.String()
+		}
+		if in.Username != "" {
+			payload.Username = in.Username
+		}
+		if in.Email != "" {
+			payload.Email = in.Email
+		}
+		if in.Note != "" {
+			payload.Note = in.Note
+		}
+		if len(in.RecoveryCodes) > 0 {
+			payload.RecoveryCodes = in.RecoveryCodes
+		}
+		if in.TOTP != "" {
+			if _, err := totp.Parse(in.TOTP); err != nil {
+				return err
+			}
+			payload.TOTP = in.TOTP
+		}
+		savePassword = in.SavePassword
 	}
 
 	if clearRuleset {
@@ -395,74 +454,74 @@ func (a *App) cmdUpdateSite(args []string) error {
 		payload.TOTP = strings.TrimSpace(totpFlag)
 	}
 
+	if clearSavedPassword {
+		payload.SavedPassword = ""
+	}
+	if savePassword {
+		savedPW, err := a.promptSavedPasswordWithWarning()
+		if err != nil {
+			return err
+		}
+		payload.SavedPassword = savedPW
+	}
+
 	if err := st.UpsertSite(keys, lid, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Updated site recipe for %s.\n", normAddr)
+	fmt.Fprintf(a.Stdout, "Updated site recipe for %s.\n", label)
 	return nil
 }
 
 func (a *App) cmdDeleteSite(args []string) error {
 	fs := pflag.NewFlagSet("delete site", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
-	var masterPW string
-	fs.StringVar(&masterPW, "master", "", "master password (optional; positional arg preferred)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	var rawAddr string
-	if fs.NArg() >= 1 {
-		rawAddr = fs.Arg(0)
-	} else {
-		var err error
-		rawAddr, err = a.Prompter.Address("Site address to delete")
-		if err != nil {
-			return err
-		}
-	}
-	if masterPW == "" && fs.NArg() >= 2 {
-		masterPW = fs.Arg(1)
+	rawAddr, profile, err := a.promptAddressAndProfile(fs.Args(), "Site address to delete")
+	if err != nil {
+		return err
 	}
 	normAddr, err := normalize.Address(rawAddr)
 	if err != nil {
 		return err
 	}
+	key := normalize.Key(normAddr, profile)
+	label := normalize.DisplayLabel(normAddr, profile)
 
 	st, storePath, exists, err := a.loadStoreIfExists()
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("no local recipe stored for %s", normAddr)
+		return fmt.Errorf("no local recipe stored for %s", label)
 	}
 
-	if masterPW == "" {
-		masterPW, err = a.Prompter.MasterPassword("Master password")
-		if err != nil {
-			return err
-		}
+	masterPW, err := a.Prompter.MasterPassword("Master password")
+	if err != nil {
+		return err
 	}
 	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
 	if err != nil {
 		return err
 	}
 
-	lid := keys.LookupID(normAddr)
+	lid := keys.LookupID(key)
 	deleted, err := st.DeleteSite(keys, lid)
 	if err != nil {
 		return err
 	}
 	if !deleted {
-		return fmt.Errorf("no local recipe stored for %s", normAddr)
+		return fmt.Errorf("no local recipe stored for %s", label)
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Deleted local recipe for %s (reverted to stateless derivation).\n", normAddr)
+	fmt.Fprintf(a.Stdout, "Deleted local recipe for %s (reverted to stateless derivation).\n", label)
 	return nil
 }
 

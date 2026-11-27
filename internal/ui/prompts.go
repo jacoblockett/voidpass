@@ -21,8 +21,10 @@ import (
 type Prompter interface {
 	IsInteractive() bool
 	MasterPassword(prompt string) (string, error)
+	Secret(title string) (string, error)
 	RootAction() (string, error)
 	Address(title string) (string, error)
+	Profile(title string) (string, error)
 	Input(title, placeholder string, required bool) (string, error)
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
@@ -39,12 +41,14 @@ type SitePromptInput struct {
 	Note          string
 	RecoveryCodes []string
 	TOTP          string
+	SavePassword  bool
 }
 
 // HuhPrompter implements Prompter using Charmbracelet's huh library with stdin
 // pipe support for non-TTY password input.
 type HuhPrompter struct {
-	Stdin io.Reader
+	Stdin  io.Reader
+	reader *bufio.Reader
 }
 
 func NewHuhPrompter(stdin io.Reader) *HuhPrompter {
@@ -62,16 +66,29 @@ func (p *HuhPrompter) IsInteractive() bool {
 	return term.IsTerminal(int(f.Fd()))
 }
 
+func (p *HuhPrompter) readLineStdin() (string, error) {
+	if p.reader == nil {
+		p.reader = bufio.NewReader(p.Stdin)
+	}
+	line, err := p.reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
 func (p *HuhPrompter) MasterPassword(prompt string) (string, error) {
+	return p.Secret(prompt)
+}
+
+func (p *HuhPrompter) Secret(title string) (string, error) {
 	if !p.IsInteractive() {
-		r := bufio.NewReader(p.Stdin)
-		line, err := r.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("read master password from stdin: %w", err)
+		pw, err := p.readLineStdin()
+		if err != nil {
+			return "", fmt.Errorf("read password from stdin: %w", err)
 		}
-		pw := strings.TrimRight(line, "\r\n")
 		if pw == "" {
-			return "", fmt.Errorf("master password cannot be empty")
+			return "", fmt.Errorf("password cannot be empty")
 		}
 		return pw, nil
 	}
@@ -80,18 +97,18 @@ func (p *HuhPrompter) MasterPassword(prompt string) (string, error) {
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
-				Title(prompt).
+				Title(title).
 				EchoMode(huh.EchoModePassword).
 				Value(&pw).
 				Validate(func(s string) error {
 					if s == "" {
-						return errors.New("master password cannot be empty")
+						return errors.New("password cannot be empty")
 					}
 					return nil
 				}),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, func() bool { return pw == "" }, true); err != nil {
 		return "", err
 	}
 	return pw, nil
@@ -99,25 +116,24 @@ func (p *HuhPrompter) MasterPassword(prompt string) (string, error) {
 
 func (p *HuhPrompter) RootAction() (string, error) {
 	if !p.IsInteractive() {
-		return "", fmt.Errorf("interactive prompt requires a terminal (pass a site address or subcommand)")
+		return "", fmt.Errorf("interactive prompt requires a terminal")
 	}
 	var action string
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().
-				Title("VoidPass: What would you like to do?").
+				Title("VoidPass").
 				Options(
-					huh.NewOption("Derive a password", "derive"),
-					huh.NewOption("Get a TOTP code", "totp"),
-					huh.NewOption("Create or update a site recipe", "site"),
-					huh.NewOption("Inspect a site (--info)", "site-info"),
+					huh.NewOption("Generate password", "derive"),
+					huh.NewOption("Generate TOTP", "totp"),
+					huh.NewOption("Manage sites", "site"),
 					huh.NewOption("Manage rulesets", "ruleset"),
-					huh.NewOption("Export or import store", "transfer"),
+					huh.NewOption("Manage store", "store"),
 				).
 				Value(&action),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, nil, false); err != nil {
 		return "", err
 	}
 	return action, nil
@@ -125,14 +141,14 @@ func (p *HuhPrompter) RootAction() (string, error) {
 
 func (p *HuhPrompter) Address(title string) (string, error) {
 	if !p.IsInteractive() {
-		return "", fmt.Errorf("missing required <address> argument")
+		return "", fmt.Errorf("missing required site address")
 	}
 	var addr string
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
 				Title(title).
-				Placeholder("github.com").
+				Placeholder("example.com").
 				Value(&addr).
 				Validate(func(s string) error {
 					_, err := normalize.Address(s)
@@ -140,15 +156,34 @@ func (p *HuhPrompter) Address(title string) (string, error) {
 				}),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, func() bool { return addr == "" }, true); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(addr), nil
 }
 
+func (p *HuhPrompter) Profile(title string) (string, error) {
+	if !p.IsInteractive() {
+		return "", nil
+	}
+	var prof string
+	form := huh.NewForm(
+		huh.NewGroup(
+			huh.NewInput().
+				Title(title).
+				Placeholder("optional (e.g. admin or user@example.com)").
+				Value(&prof),
+		),
+	)
+	if err := runNavForm(form, func() bool { return prof == "" }, true); err != nil {
+		return "", err
+	}
+	return normalize.Profile(prof), nil
+}
+
 func (p *HuhPrompter) Input(title, placeholder string, required bool) (string, error) {
 	if !p.IsInteractive() {
-		return "", fmt.Errorf("missing required argument: %s", title)
+		return "", fmt.Errorf("missing required input: %s", title)
 	}
 	var val string
 	field := huh.NewInput().Title(title).Placeholder(placeholder).Value(&val)
@@ -160,7 +195,7 @@ func (p *HuhPrompter) Input(title, placeholder string, required bool) (string, e
 			return nil
 		})
 	}
-	if err := huh.NewForm(huh.NewGroup(field)).Run(); err != nil {
+	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), func() bool { return val == "" }, true); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(val), nil
@@ -179,7 +214,7 @@ func (p *HuhPrompter) Confirm(title, description string) (bool, error) {
 				Value(&ok),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, func() bool { return true }, true); err != nil {
 		return false, err
 	}
 	return ok, nil
@@ -202,7 +237,7 @@ func (p *HuhPrompter) Select(title string, options []string) (string, error) {
 				Value(&choice),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, func() bool { return true }, true); err != nil {
 		return "", err
 	}
 	return choice, nil
@@ -210,7 +245,7 @@ func (p *HuhPrompter) Select(title string, options []string) (string, error) {
 
 func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset, error) {
 	if !p.IsInteractive() {
-		return ruleset.Ruleset{}, fmt.Errorf("missing ruleset constraint flags (pass -l/--length, -c/--charset, etc.)")
+		return ruleset.Ruleset{}, fmt.Errorf("missing ruleset constraints")
 	}
 
 	lengthStr := "12"
@@ -242,7 +277,7 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 					return nil
 				}),
 			huh.NewSelect[string]().
-				Title("Character set preset").
+				Title("Character set").
 				Options(
 					huh.NewOption("Alphanumeric + Symbols (94 ASCII)", "alnum-symbols"),
 					huh.NewOption("Alphanumeric (A-Z, a-z, 0-9)", "alnum"),
@@ -250,11 +285,11 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 					huh.NewOption("Uppercase only (A-Z)", "upper"),
 					huh.NewOption("Lowercase only (a-z)", "lower"),
 					huh.NewOption("Numeric only (0-9)", "numeric"),
-					huh.NewOption("Custom character set...", "custom"),
+					huh.NewOption("Custom character set", "custom"),
 				).
 				Value(&preset),
 			huh.NewInput().
-				Title("Max times the same character can appear (0 = unlimited)").
+				Title("Max times the same character can appear (0 for unlimited)").
 				Value(&scmStr).
 				Validate(func(s string) error {
 					n, err := strconv.Atoi(strings.TrimSpace(s))
@@ -265,13 +300,13 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 				}),
 		),
 	)
-	if err := form1.Run(); err != nil {
+	if err := runNavForm(form1, nil, false); err != nil {
 		return ruleset.Ruleset{}, err
 	}
 
 	cs := ruleset.ResolveCharset(preset)
 	if preset == "custom" {
-		if err := huh.NewForm(huh.NewGroup(
+		if err := runNavForm(huh.NewForm(huh.NewGroup(
 			huh.NewInput().
 				Title("Custom allowed characters").
 				Value(&customCS).
@@ -281,7 +316,7 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 					}
 					return nil
 				}),
-		)).Run(); err != nil {
+		)), func() bool { return customCS == "" }, true); err != nil {
 			return ruleset.Ruleset{}, err
 		}
 		cs = ruleset.DedupeString(customCS)
@@ -290,20 +325,20 @@ func (p *HuhPrompter) RulesetBuilder(initial *ruleset.Ruleset) (ruleset.Ruleset,
 	form2 := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
-				Title("At-least rules (optional, comma-separated, e.g. 1:upper,1:lower,1:numeric,1:symbols)").
+				Title("Minimum character counts (optional, comma-separated)").
 				Placeholder("1:upper,1:lower,1:numeric,1:symbols").
 				Value(&atLeastStr),
 			huh.NewInput().
-				Title("At-most rules (optional, comma-separated, e.g. 2:symbols)").
+				Title("Maximum character counts (optional, comma-separated)").
 				Placeholder("2:symbols").
 				Value(&atMostStr),
 			huh.NewInput().
-				Title("Banned characters (optional, literal chars to exclude)").
+				Title("Banned characters (optional)").
 				Placeholder("\"'<>\\`").
 				Value(&banStr),
 		),
 	)
-	if err := form2.Run(); err != nil {
+	if err := runNavForm(form2, nil, false); err != nil {
 		return ruleset.Ruleset{}, err
 	}
 
@@ -347,7 +382,7 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 	}
 
 	rsOpts := make([]huh.Option[string], 0, len(rulesetNames)+1)
-	rsOpts = append(rsOpts, huh.NewOption("(built-in default)", ""))
+	rsOpts = append(rsOpts, huh.NewOption("Built-in default", ""))
 	for _, name := range rulesetNames {
 		rsOpts = append(rsOpts, huh.NewOption(name, name))
 	}
@@ -358,11 +393,11 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().
-				Title("Ruleset binding").
+				Title("Ruleset").
 				Options(rsOpts...).
 				Value(&out.Ruleset),
 			huh.NewInput().
-				Title("Expiration interval (optional, e.g. 90d, 6w, 3mo, 1y)").
+				Title("Expiration interval (optional)").
 				Placeholder("90d").
 				Value(&out.Expires).
 				Validate(func(s string) error {
@@ -377,6 +412,7 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 				Value(&out.Username),
 			huh.NewInput().
 				Title("Email (optional)").
+				Placeholder("user@example.com").
 				Value(&out.Email),
 			huh.NewInput().
 				Title("Note (optional)").
@@ -386,11 +422,15 @@ func (p *HuhPrompter) SiteBuilder(rulesetNames []string) (SitePromptInput, error
 				Placeholder("AAAA-1111,BBBB-2222").
 				Value(&recoveryStr),
 			huh.NewInput().
-				Title("TOTP secret or otpauth:// URI (optional)").
+				Title("TOTP secret or setup URI (optional)").
 				Value(&out.TOTP),
+			huh.NewConfirm().
+				Title("Save an existing password for this site?").
+				Description("Not recommended. Stores a fixed password on disk until rotated.").
+				Value(&out.SavePassword),
 		),
 	)
-	if err := form.Run(); err != nil {
+	if err := runNavForm(form, nil, false); err != nil {
 		return SitePromptInput{}, err
 	}
 

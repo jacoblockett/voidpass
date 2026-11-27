@@ -36,3 +36,18 @@ func TestAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileAndKeyCaseSensitive(t *testing.T) {
+	if got := Key("example.com", ""); got != "example.com" {
+		t.Fatalf("empty profile Key = %q, want example.com", got)
+	}
+	k1 := Key("example.com", "admin")
+	k2 := Key("example.com", "Admin")
+	k3 := Key("example.com", "  admin  ")
+	if k1 == k2 {
+		t.Fatalf("profile must be case-sensitive: %q == %q", k1, k2)
+	}
+	if k1 != k3 {
+		t.Fatalf("profile should trim whitespace: %q != %q", k1, k3)
+	}
+}
