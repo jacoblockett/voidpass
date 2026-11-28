@@ -260,6 +260,75 @@ func TestParseBitwardenProtonAnd1PasswordJSONAndZIP(t *testing.T) {
 	}
 }
 
+func TestParseImcryptCSV(t *testing.T) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	header := []string{
+		"record_type", "id", "created", "updated", "type", "title", "archived",
+		"email", "username", "password", "password_created", "previous_passwords_json",
+		"websites_json", "two_factor_secret", "notes", "ruleset_json", "name",
+		"group_item_ids_json", "session_length_ms", "record_json",
+	}
+	_ = w.Write(header)
+
+	// Login item with multiple websites (including duplicate host), TOTP, and canonical record_json.
+	loginRecord := `{"created":100,"updated":200,"type":"LOGIN","title":"Bank Personal","archived":false,"email":"me@bank.com","username":"bankuser","password":"imcrypt-pw","passwordCreated":150,"prevPasswords":["old-pw"],"websites":["https://www.bank.example.com/login","https://bank.example.com/portal","https://auth.bank.example.com"],"twoFactorSecret":"JBSWY3DPEHPK3PXP","notes":"checking account"}`
+	_ = w.Write([]string{
+		"item", "z-login", "100", "200", "LOGIN", "Bank Personal", "false",
+		"me@bank.com", "bankuser", "imcrypt-pw", "150", `["old-pw"]`,
+		`["https://www.bank.example.com/login","https://bank.example.com/portal","https://auth.bank.example.com"]`,
+		"JBSWY3DPEHPK3PXP", "checking account", `{}`, "", "", "", loginRecord,
+	})
+
+	// Non-login NOTE item must fail with "Not a login item".
+	noteRecord := `{"created":300,"updated":400,"type":"NOTE","title":"Recovery Note","notes":"secret"}`
+	_ = w.Write([]string{
+		"item", "a-note", "300", "400", "NOTE", "Recovery Note", "false",
+		"", "", "", "0", `null`, `null`, "", "secret", `{}`, "", "", "", noteRecord,
+	})
+
+	// Group row referencing z-login and a-note.
+	groupRecord := `{"created":10,"updated":20,"items":["z-login","a-note"],"name":"Finance"}`
+	_ = w.Write([]string{
+		"group", "g1", "10", "20", "", "", "", "", "", "", "", "", "", "", "", "",
+		"Finance", `["z-login","a-note"]`, "", groupRecord,
+	})
+
+	// Settings row must be ignored silently (not added to Failed).
+	_ = w.Write([]string{
+		"settings", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+		"", "", "600000", `{"sessionLength":600000}`,
+	})
+	w.Flush()
+
+	res, err := Parse(buf.Bytes())
+	if err != nil {
+		t.Fatalf("Parse Imcrypt CSV failed: %v", err)
+	}
+	if res.Source != "Imcrypt" {
+		t.Fatalf("source = %q, want Imcrypt", res.Source)
+	}
+	if len(res.Entries) != 2 || len(res.Failed) != 1 {
+		t.Fatalf("got %d entries, %d failed (want 2, 1): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
+	}
+	if res.Entries[0].Address != "bank.example.com" || res.Entries[1].Address != "auth.bank.example.com" {
+		t.Fatalf("unexpected addresses: %q, %q", res.Entries[0].Address, res.Entries[1].Address)
+	}
+	e := res.Entries[0]
+	if e.Name != "Bank Personal" || e.Email != "me@bank.com" || e.Username != "bankuser" || e.SavedPassword != "imcrypt-pw" || e.TOTP != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("unexpected Imcrypt entry: %+v", e)
+	}
+	if e.Note != "checking account\nGroup: Finance" {
+		t.Fatalf("Imcrypt note = %q, want %q", e.Note, "checking account\nGroup: Finance")
+	}
+	if strings.Contains(e.Note, "old-pw") {
+		t.Fatalf("previous passwords must never leak into Note: %q", e.Note)
+	}
+	if res.Failed[0].Reason != "Not a login item" {
+		t.Fatalf("NOTE item reason = %q, want Not a login item", res.Failed[0].Reason)
+	}
+}
+
 func TestUnsupportedFormatErrorAndFailedCSV(t *testing.T) {
 	_, err := Parse([]byte("just some random text without headers"))
 	if !errors.Is(err, ErrUnsupportedFormat) {

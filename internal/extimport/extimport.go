@@ -31,6 +31,7 @@ var SupportedFormats = []string{
 	"Dashlane",
 	"Firefox",
 	"Generic CSV",
+	"Imcrypt",
 	"KeePass / KeePassXC",
 	"LastPass",
 	"NordPass",

@@ -102,6 +102,10 @@ func parseCSV(raw []byte) (*ParseResult, error) {
 		return nil, UnsupportedFormatError()
 	}
 
+	if isImcryptCSV(headers) {
+		return parseImcryptCSV(r, headers)
+	}
+
 	var (
 		idxURL      = -1
 		idxName     = -1

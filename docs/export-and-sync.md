@@ -40,6 +40,7 @@ vp import vpstore
 - Dashlane
 - Firefox
 - Generic CSV
+- Imcrypt
 - KeePass / KeePassXC
 - LastPass
 - NordPass
