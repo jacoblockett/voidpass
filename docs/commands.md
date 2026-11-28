@@ -81,7 +81,7 @@ vp update profile <profile> [name|username|email] [flags]
 vp delete profile <profile> [name|username|email]     # alias: rm
 ```
 
-`vp list profiles` prompts for your master password and decrypts stored profiles in memory. In interactive terminals, type `/` to filter and press `Enter` to copy the selected profile's password (add `-p` to also print it). When piped or non-interactive, it prints each profile on its own line.
+`vp list profiles` prompts for your master password and decrypts stored profiles in memory. In interactive terminals, start typing to filter and press `Enter` to copy the selected profile's password (add `-p` to also print it). When piped or non-interactive, it prints each profile on its own line.
 
 | Flag | Short | Description |
 | --- | --- | --- |

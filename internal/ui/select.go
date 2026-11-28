@@ -13,9 +13,10 @@ import (
 
 const selectMaxVisible = 15
 
-// selectModel is a huh-themed Bubble Tea select list with / filtering that
-// always resets cursor and scroll offset to 0 when the filter narrows, keeping
-// all matching options visible from the top.
+// selectModel is a huh-themed Bubble Tea select list with instant type-to-filter
+// that always resets cursor and scroll offset to 0 on filter updates, keeping
+// all matching options visible from the top while keeping Esc and Shift+Tab
+// behavior completely consistent.
 type selectModel struct {
 	title      string
 	options    []string
@@ -23,7 +24,6 @@ type selectModel struct {
 	cursor     int
 	offset     int
 	maxVisible int
-	filtering  bool
 	filter     textinput.Model
 	theme      *huh.Theme
 	help       help.Model
@@ -39,12 +39,13 @@ func newSelectModel(title string, options []string, allowBack bool) *selectModel
 	styles := theme.Focused
 
 	ti := textinput.New()
-	ti.Prompt = "/"
+	ti.Prompt = "Filter: "
 	ti.PromptStyle = styles.TextInput.Prompt
 	ti.TextStyle = styles.TextInput.Text
 	ti.PlaceholderStyle = styles.TextInput.Placeholder
 	ti.Cursor.Style = styles.TextInput.Cursor
 	ti.Cursor.TextStyle = styles.TextInput.CursorText
+	ti.Focus()
 
 	h := help.New()
 	h.Styles = theme.Help
@@ -123,7 +124,7 @@ func (m *selectModel) move(delta int) {
 func (m *selectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
-		if m.filtering {
+		if m.filter.Value() != "" {
 			var cmd tea.Cmd
 			m.filter, cmd = m.filter.Update(msg)
 			return m, cmd
@@ -131,64 +132,13 @@ func (m *selectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if km.Type == tea.KeyCtrlC {
-		m.exited = true
-		m.done = true
-		return m, tea.Quit
-	}
-
-	if m.filtering {
-		switch km.Type {
-		case tea.KeyEsc:
-			m.filtering = false
-			m.filter.Blur()
-			if len(m.filtered) == 0 {
-				m.filter.SetValue("")
-				m.applyFilter()
-			}
-			return m, nil
-		case tea.KeyEnter:
-			if len(m.filtered) > 0 {
-				m.selected = m.filtered[m.cursor]
-				m.done = true
-				return m, tea.Quit
-			}
-			return m, nil
-		case tea.KeyUp, tea.KeyCtrlP:
-			m.move(-1)
-			return m, nil
-		case tea.KeyDown, tea.KeyCtrlN:
-			m.move(1)
-			return m, nil
-		case tea.KeyPgUp:
-			m.move(-m.maxVisible)
-			return m, nil
-		case tea.KeyPgDown:
-			m.move(m.maxVisible)
-			return m, nil
-		}
-
-		prev := m.filter.Value()
-		var cmd tea.Cmd
-		m.filter, cmd = m.filter.Update(msg)
-		if m.filter.Value() != prev {
-			m.applyFilter()
-		}
-		return m, cmd
-	}
-
 	switch km.Type {
-	case tea.KeyEsc:
-		if m.filter.Value() != "" {
-			m.filter.SetValue("")
-			m.applyFilter()
-			return m, nil
-		}
+	case tea.KeyEsc, tea.KeyCtrlC:
 		m.exited = true
 		m.done = true
 		return m, tea.Quit
 	case tea.KeyShiftTab:
-		if m.filter.Value() == "" && m.showBack {
+		if m.showBack {
 			m.wentBack = true
 			m.done = true
 			return m, tea.Quit
@@ -196,37 +146,48 @@ func (m *selectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyUp, tea.KeyCtrlP:
 		m.move(-1)
+		return m, nil
 	case tea.KeyDown, tea.KeyCtrlN:
 		m.move(1)
+		return m, nil
 	case tea.KeyPgUp:
 		m.move(-m.maxVisible)
+		return m, nil
 	case tea.KeyPgDown:
 		m.move(m.maxVisible)
+		return m, nil
 	case tea.KeyHome:
-		m.cursor = 0
-		m.clampView()
+		if m.filter.Value() == "" {
+			m.cursor = 0
+			m.clampView()
+			return m, nil
+		}
 	case tea.KeyEnd:
-		m.cursor = len(m.filtered) - 1
-		m.clampView()
+		if m.filter.Value() == "" {
+			m.cursor = len(m.filtered) - 1
+			m.clampView()
+			return m, nil
+		}
 	case tea.KeyEnter:
 		if len(m.filtered) > 0 {
 			m.selected = m.filtered[m.cursor]
 			m.done = true
 			return m, tea.Quit
 		}
-	default:
-		switch km.String() {
-		case "/":
-			m.filtering = true
-			return m, m.filter.Focus()
-		case "k":
-			m.move(-1)
-		case "j":
-			m.move(1)
-		}
+		return m, nil
+	case tea.KeyTab:
+		return m, nil
 	}
 
-	return m, nil
+	// Forward typing and editing keys (runes, space, backspace, delete, ctrl+u/w, left/right)
+	// straight into the live filter input.
+	prev := m.filter.Value()
+	var cmd tea.Cmd
+	m.filter, cmd = m.filter.Update(msg)
+	if m.filter.Value() != prev {
+		m.applyFilter()
+	}
+	return m, cmd
 }
 
 func (m *selectModel) View() string {
@@ -237,15 +198,12 @@ func (m *selectModel) View() string {
 	styles := m.theme.Focused
 	var b strings.Builder
 
-	switch {
-	case m.filtering:
-		b.WriteString(m.filter.View())
-	case m.filter.Value() != "":
-		b.WriteString(styles.Description.Render("/" + m.filter.Value()))
-	default:
-		b.WriteString(styles.Title.Render(m.title))
-	}
+	b.WriteString(styles.Title.Render(m.title))
 	b.WriteByte('\n')
+	if m.filter.Value() != "" {
+		b.WriteString(m.filter.View())
+		b.WriteByte('\n')
+	}
 
 	selector := styles.SelectSelector.Render()
 	indent := "  "
@@ -274,29 +232,13 @@ func (m *selectModel) View() string {
 	binds := []key.Binding{
 		key.NewBinding(key.WithKeys("up"), key.WithHelp("↑", "up")),
 		key.NewBinding(key.WithKeys("down"), key.WithHelp("↓", "down")),
+		key.NewBinding(key.WithKeys("a"), key.WithHelp("type", "filter")),
+		key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
 	}
-	switch {
-	case m.filtering:
-		binds = append(binds,
-			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "set filter")),
-			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
-		)
-	case m.filter.Value() != "":
-		binds = append(binds,
-			key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
-			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear filter")),
-			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
-		)
-	default:
-		binds = append(binds,
-			key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
-			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
-		)
-		if m.showBack {
-			binds = append(binds, backKeyBind)
-		}
-		binds = append(binds, exitKeyBind)
+	if m.showBack {
+		binds = append(binds, backKeyBind)
 	}
+	binds = append(binds, exitKeyBind)
 
 	return body + "\n\n" + m.help.ShortHelpView(binds)
 }

@@ -1069,7 +1069,7 @@ func (a *App) cmdListProfiles(args []string) error {
 	a.configureFlagSet(
 		fs,
 		"vp list profiles [-p]",
-		"Decrypt and list stored profiles. In interactive mode, type / to filter and press Enter to copy a profile's password.",
+		"Decrypt and list stored profiles. In interactive mode, start typing to filter and press Enter to copy a profile's password.",
 		nil,
 	)
 	if err := fs.Parse(args); err != nil {
