@@ -118,6 +118,28 @@
       ],
       "updated_at": "2026-11-27T07:09:47Z"
     },
+    "future-third-party-import": {
+      "id": "future-third-party-import",
+      "title": "Future Idea: Third-Party Password Manager Import (Onboarding)",
+      "body": "Potential future onboarding feature: import plaintext exports from traditional password managers into VoidPass site profiles with SavedPassword set (automatically wiped on first --rotate to transition sites to deterministic derivation). Highest-value zero-dep formats: header-sniffed CSV (Chrome/Edge/Brave, Firefox, Safari/Apple Passwords, Bitwarden, 1Password, LastPass, KeePassXC, Proton Pass, Dashlane) and Bitwarden unencrypted JSON (plus optional 1Password .1pux zip+JSON). Requires master password to encrypt rows, skips non-web/invalid-host entries with a count summary, and warns user to delete the plaintext export afterward. Deferred for now; vp import remains VoidPass store backups only.",
+      "keywords": [
+        "1password",
+        "bitwarden",
+        "csv",
+        "future",
+        "import",
+        "json",
+        "keepass",
+        "migration",
+        "onboarding",
+        "roadmap"
+      ],
+      "refs": [
+        "docs/export-and-sync.md",
+        "internal/store/store.go"
+      ],
+      "updated_at": "2026-11-28T01:23:57Z"
+    },
     "git-workflow": {
       "id": "git-workflow",
       "title": "Repository Git Workflow Rules",
@@ -389,6 +411,16 @@
       "from": "future-fuzzy-site-search",
       "rel": "uses",
       "to": "address-normalization"
+    },
+    {
+      "from": "future-third-party-import",
+      "rel": "extends",
+      "to": "portability-export-import"
+    },
+    {
+      "from": "future-third-party-import",
+      "rel": "uses",
+      "to": "site-data-management"
     },
     {
       "from": "imcrypt-ruleset-algorithm",
