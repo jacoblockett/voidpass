@@ -292,7 +292,10 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 			if existingName, ok := canonicalToName[canon]; ok {
 				boundRuleset = existingName
 			} else {
-				rsName := uniqueImportedRulesetName(st.Rulesets, parsed.Source, e.Address)
+				rsName, err := uniqueImportedRulesetName(st.Rulesets, parsed.Source)
+				if err != nil {
+					return err
+				}
 				st.Rulesets[rsName] = *e.Ruleset
 				canonicalToName[canon] = rsName
 				boundRuleset = rsName
@@ -353,26 +356,24 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 	return nil
 }
 
-func uniqueImportedRulesetName(existing map[string]ruleset.Ruleset, source, addr string) string {
+func uniqueImportedRulesetName(existing map[string]ruleset.Ruleset, source string) (string, error) {
+	const idAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 	prefix := slugify(source)
 	if prefix == "" {
 		prefix = "imported"
 	}
-	hostSlug := slugify(addr)
-	base := prefix
-	if hostSlug != "" {
-		base = prefix + "-" + hostSlug
-	}
-	if len(base) > store.RulesetNameMaxBytes-6 {
-		base = strings.TrimRight(base[:store.RulesetNameMaxBytes-6], "-")
-	}
-	if _, taken := existing[base]; !taken {
-		return base
-	}
-	for i := 2; ; i++ {
-		cand := fmt.Sprintf("%s-%d", base, i)
+	var rnd [5]byte
+	for {
+		if err := crypto.RandomBytes(rnd[:]); err != nil {
+			return "", err
+		}
+		var id [5]byte
+		for i, b := range rnd {
+			id[i] = idAlphabet[int(b)%len(idAlphabet)]
+		}
+		cand := prefix + "-" + string(id[:])
 		if _, taken := existing[cand]; !taken {
-			return cand
+			return cand, nil
 		}
 	}
 }

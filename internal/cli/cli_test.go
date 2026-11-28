@@ -755,6 +755,15 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if !strings.Contains(outIm.String(), "Imported 2 site profiles and 1 ruleset.") {
 		t.Fatalf("expected 2 profiles sharing 1 deduplicated ruleset, got %q", outIm.String())
 	}
+	// Verify the created ruleset name uses imcrypt-<5-char-id> (not a hostname).
+	aLs, outLs, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aLs.Run([]string{"list", "rulesets"}); err != nil {
+		t.Fatalf("list rulesets failed: %v", err)
+	}
+	rsName := strings.TrimSpace(outLs.String())
+	if !strings.HasPrefix(rsName, "imcrypt-") || len(rsName) != len("imcrypt-")+5 || strings.Contains(rsName, "bank") {
+		t.Fatalf("expected imcrypt-<5-char-id> ruleset name, got %q", rsName)
+	}
 	// Rotating bank1.example.com must derive a 16-char password obeying the imported Imcrypt ruleset!
 	aImRot, outImRot, _, _, _ := newTestApp(t, storePath, "master-pw", now)
 	if err := aImRot.Run([]string{"bank1.example.com", "--rotate", "-p"}); err != nil {

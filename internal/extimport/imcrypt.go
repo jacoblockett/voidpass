@@ -34,6 +34,7 @@ type imcryptRuleset struct {
 type imcryptItem struct {
 	Type            string         `json:"type"`
 	Title           string         `json:"title"`
+	Archived        bool           `json:"archived"`
 	Email           string         `json:"email"`
 	Username        string         `json:"username"`
 	Password        string         `json:"password"`
@@ -123,6 +124,8 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 			if !loadedJSON {
 				it.Type = col(row, "type")
 				it.Title = col(row, "title")
+				archVal := strings.ToLower(strings.TrimSpace(col(row, "archived")))
+				it.Archived = archVal == "true" || archVal == "1"
 				it.Email = col(row, "email")
 				it.Username = col(row, "username")
 				it.Password = col(row, "password")
@@ -144,11 +147,12 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 				Password: it.Password,
 				Note:     it.Notes,
 				TOTP:     it.TwoFactorSecret,
+				Archived: it.Archived,
 			}
 			t := strings.ToUpper(strings.TrimSpace(it.Type))
 			if t != "" && t != "LOGIN" {
 				rec.NonLogin = true
-			} else {
+			} else if !rec.Archived {
 				vpRule, expires, rsErr := convertImcryptRuleset(it.Ruleset)
 				rec.Expires = expires
 				rec.Ruleset = vpRule
@@ -181,21 +185,24 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 func convertImcryptRuleset(src imcryptRuleset) (*ruleset.Ruleset, string, string) {
 	expires := formatImcryptTTL(src.PasswordTTLIncrement, src.PasswordTTLUnit)
 
+	if src.Optional {
+		return nil, expires, ""
+	}
+
 	cleanCharset := ruleset.DedupeString(src.Charset)
-	if cleanCharset == "" || (src.MinLength <= 0 && src.MaxLength <= 0) {
-		return nil, expires, ""
-	}
-
-	// Skip Imcrypt's untouched stock optional default (12 chars, full printable ASCII, no constraints).
-	if src.Optional && src.MinLength == 12 && src.MaxLength == 12 &&
-		sameRuneSet(cleanCharset, ruleset.PresetAlnumSymbols) &&
-		src.SameCharMax == 0 && len(src.AtLeastConstraints) == 0 && len(src.AtMostConstraints) == 0 {
-		return nil, expires, ""
-	}
-
 	length := src.MinLength
 	if length <= 0 {
 		length = src.MaxLength
+	}
+	if cleanCharset == "" || length <= 0 {
+		return nil, expires, ""
+	}
+
+	// Imcrypt's stock default (12 chars, full printable ASCII, no constraints) maps to VoidPass's built-in default.
+	if length == 12 &&
+		sameRuneSet(cleanCharset, ruleset.PresetAlnumSymbols) &&
+		src.SameCharMax == 0 && len(src.AtLeastConstraints) == 0 && len(src.AtMostConstraints) == 0 {
+		return nil, expires, ""
 	}
 
 	var atLeast []ruleset.IterationConstraint

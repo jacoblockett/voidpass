@@ -115,6 +115,7 @@ func parseCSV(raw []byte) (*ParseResult, error) {
 		idxNote     = -1
 		idxTOTP     = -1
 		idxType     = -1
+		idxArchived = -1
 		extraCols   []int
 		origHeaders = make([]string, len(headers))
 	)
@@ -139,6 +140,8 @@ func parseCSV(raw []byte) (*ParseResult, error) {
 			idxTOTP = i
 		case idxType == -1 && aliasType[c]:
 			idxType = i
+		case idxArchived == -1 && c == "archived":
+			idxArchived = i
 		default:
 			if c != "" && !noisyColumns[c] {
 				extraCols = append(extraCols, i)
@@ -197,6 +200,12 @@ func parseCSV(raw []byte) (*ParseResult, error) {
 			t := strings.ToLower(strings.TrimSpace(col(row, idxType)))
 			if t != "" && t != "login" && t != "password" && t != "1" {
 				rec.NonLogin = true
+			}
+		}
+		if idxArchived != -1 {
+			av := strings.ToLower(strings.TrimSpace(col(row, idxArchived)))
+			if av == "true" || av == "1" {
+				rec.Archived = true
 			}
 		}
 		if len(rec.URLs) == 1 && (strings.EqualFold(rec.URLs[0], "http://sn") || strings.EqualFold(rec.URLs[0], "https://sn")) {

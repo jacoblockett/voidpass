@@ -244,12 +244,13 @@ func parse1PasswordJSON(raw []byte) (*ParseResult, error) {
 		for _, v := range acct.Vaults {
 			vaultName := strings.TrimSpace(v.Attrs.Name)
 			for _, it := range v.Items {
-				if strings.EqualFold(it.State, "archived") || strings.EqualFold(it.State, "deleted") {
+				if strings.EqualFold(it.State, "deleted") {
 					continue
 				}
 				rec := rawRecord{
-					Name: it.Overview.Title,
-					Note: it.Details.NotesPlain,
+					Name:     it.Overview.Title,
+					Note:     it.Details.NotesPlain,
+					Archived: strings.EqualFold(it.State, "archived"),
 				}
 				if it.Overview.URL != "" {
 					rec.URLs = append(rec.URLs, it.Overview.URL)

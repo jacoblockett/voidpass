@@ -287,6 +287,30 @@ func TestParseImcryptCSV(t *testing.T) {
 		"", "", "", "0", `null`, `null`, "", "secret", `{}`, "", "", "", noteRecord,
 	})
 
+	// Optional custom ruleset must NOT create a VoidPass ruleset.
+	optRecord := `{"created":301,"updated":401,"type":"LOGIN","title":"OptSite","archived":false,"email":"opt@example.com","password":"optpw","websites":["https://opt.example.com"],"ruleset":{"optional":true,"minLength":20,"maxLength":20,"charset":"0123456789"}}`
+	_ = w.Write([]string{
+		"item", "opt-login", "301", "401", "LOGIN", "OptSite", "false",
+		"opt@example.com", "", "optpw", "301", `null`, `["https://opt.example.com"]`,
+		"", "", `{}`, "", "", "", optRecord,
+	})
+
+	// Imcrypt stock default (12 chars, full printable ASCII, no constraints, optional=false) must NOT create a VoidPass ruleset.
+	defRecord := `{"created":302,"updated":402,"type":"LOGIN","title":"DefSite","archived":false,"email":"def@example.com","password":"defpw","websites":["https://def.example.com"],"ruleset":{"optional":false,"minLength":12,"maxLength":12,"charset":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789` + "`~!@#$%^&*()-_=+[{]}\\\\|;:'\\\",<.>/?" + `"}}`
+	_ = w.Write([]string{
+		"item", "def-login", "302", "402", "LOGIN", "DefSite", "false",
+		"def@example.com", "", "defpw", "302", `null`, `["https://def.example.com"]`,
+		"", "", `{}`, "", "", "", defRecord,
+	})
+
+	// Archived login must be skipped and recorded in Failed with "Archived item".
+	archRecord := `{"created":303,"updated":403,"type":"LOGIN","title":"OldSite","archived":true,"email":"old@example.com","password":"oldpw","websites":["https://old.example.com"]}`
+	_ = w.Write([]string{
+		"item", "arch-login", "303", "403", "LOGIN", "OldSite", "true",
+		"old@example.com", "", "oldpw", "303", `null`, `["https://old.example.com"]`,
+		"", "", `{}`, "", "", "", archRecord,
+	})
+
 	// Group row referencing z-login and a-note.
 	groupRecord := `{"created":10,"updated":20,"items":["z-login","a-note"],"name":"Finance"}`
 	_ = w.Write([]string{
@@ -308,11 +332,18 @@ func TestParseImcryptCSV(t *testing.T) {
 	if res.Source != "Imcrypt" || !res.HasRulesets || !res.HasExpires {
 		t.Fatalf("unexpected Imcrypt metadata: source=%q hasRS=%v hasExp=%v", res.Source, res.HasRulesets, res.HasExpires)
 	}
-	if len(res.Entries) != 2 || len(res.Failed) != 1 {
-		t.Fatalf("got %d entries, %d failed (want 2, 1): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
+	if len(res.Entries) != 4 || len(res.Failed) != 2 {
+		t.Fatalf("got %d entries, %d failed (want 4, 2): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
 	}
-	if res.Entries[0].Address != "bank.example.com" || res.Entries[1].Address != "auth.bank.example.com" {
-		t.Fatalf("unexpected addresses: %q, %q", res.Entries[0].Address, res.Entries[1].Address)
+	if res.Entries[0].Address != "bank.example.com" || res.Entries[1].Address != "auth.bank.example.com" ||
+		res.Entries[2].Address != "opt.example.com" || res.Entries[3].Address != "def.example.com" {
+		t.Fatalf("unexpected addresses: %+v", res.Entries)
+	}
+	if res.Entries[2].Ruleset != nil {
+		t.Fatalf("optional Imcrypt ruleset must not produce a VoidPass ruleset, got %+v", res.Entries[2].Ruleset)
+	}
+	if res.Entries[3].Ruleset != nil {
+		t.Fatalf("Imcrypt stock default ruleset must not produce a VoidPass ruleset, got %+v", res.Entries[3].Ruleset)
 	}
 	e := res.Entries[0]
 	if e.Name != "Bank Personal" || e.Email != "me@bank.com" || e.Username != "bankuser" || e.SavedPassword != "imcrypt-pw" || e.TOTP != "JBSWY3DPEHPK3PXP" || e.Expires != "6mo" {
@@ -327,8 +358,8 @@ func TestParseImcryptCSV(t *testing.T) {
 	if strings.Contains(e.Note, "old-pw") {
 		t.Fatalf("previous passwords must never leak into Note: %q", e.Note)
 	}
-	if res.Failed[0].Reason != "Not a login item" {
-		t.Fatalf("NOTE item reason = %q, want Not a login item", res.Failed[0].Reason)
+	if res.Failed[0].Reason != "Not a login item" || res.Failed[1].Reason != "Archived item" {
+		t.Fatalf("unexpected failed reasons: %+v", res.Failed)
 	}
 }
 

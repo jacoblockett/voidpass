@@ -107,6 +107,7 @@ type rawRecord struct {
 	RulesetErr  string
 	ExtraNotes  []string
 	NonLogin    bool
+	Archived    bool
 }
 
 // Parse detects the external password manager export format from raw file bytes
@@ -183,6 +184,17 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 				Email:    email,
 				Password: rec.Password,
 				Reason:   "Not a login item",
+			})
+			continue
+		}
+
+		if rec.Archived {
+			res.Failed = append(res.Failed, FailedEntry{
+				URL:      firstURL,
+				Username: username,
+				Email:    email,
+				Password: rec.Password,
+				Reason:   "Archived item",
 			})
 			continue
 		}
