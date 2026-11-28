@@ -208,7 +208,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		case 1:
 			a.setBackEnabled(true)
 			var err error
-			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			masterPW, err = a.Prompter.MasterPassword("Enter your VoidPass master password to encrypt imported profiles:")
 			if errors.Is(err, ui.ErrBack) {
 				step = 0
 				continue

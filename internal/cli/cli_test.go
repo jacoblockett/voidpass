@@ -18,6 +18,8 @@ type testPrompter struct {
 	interactive      bool
 	pw               string
 	savedPW          string
+	secretQueue      []string
+	masterPrompts    []string
 	confirm          bool
 	rootAction       string
 	rootErr          error
@@ -32,10 +34,16 @@ type testPrompter struct {
 }
 
 func (p *testPrompter) IsInteractive() bool { return p.interactive }
-func (p *testPrompter) MasterPassword(string) (string, error) {
+func (p *testPrompter) MasterPassword(prompt string) (string, error) {
+	p.masterPrompts = append(p.masterPrompts, prompt)
 	return p.pw, nil
 }
 func (p *testPrompter) Secret(string, string) (string, error) {
+	if len(p.secretQueue) > 0 {
+		next := p.secretQueue[0]
+		p.secretQueue = p.secretQueue[1:]
+		return next, nil
+	}
 	if p.savedPW != "" {
 		return p.savedPW, nil
 	}
@@ -839,6 +847,9 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if err := aImp.Run([]string{"import", csvPath}); err != nil {
 		t.Fatalf("external import failed: %v", err)
 	}
+	if len(prompterImp.masterPrompts) != 1 || prompterImp.masterPrompts[0] != "Enter your VoidPass master password to encrypt imported profiles:" {
+		t.Fatalf("unexpected import master password prompt: %v", prompterImp.masterPrompts)
+	}
 	failedPath := filepath.Join(dir, "vp_import_failed.csv")
 	if !strings.Contains(outImp.String(), "Imported 1 profile. 2 items failed; see "+failedPath) {
 		t.Fatalf("unexpected import output: %q", outImp.String())
@@ -956,5 +967,146 @@ func TestMessageFormattingAndExitCodes(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "error:") || !strings.Contains(buf.String(), "Corrupt store file.") {
 		t.Fatalf("unexpected formatted error: %q", buf.String())
+	}
+}
+
+func TestListProfilesAndUpdateMaster(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+
+	// Setup: custom ruleset + 3 profiles (derived with ruleset, rotated derived, and saved password).
+	aRS, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aRS.Run([]string{"create", "ruleset", "bank", "-l", "16", "-c", "alnum"}); err != nil {
+		t.Fatal(err)
+	}
+	aP1, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aP1.Run([]string{"create", "profile", "bank.example.com", "--name", "Bank Personal", "-u", "alice", "-r", "bank"}); err != nil {
+		t.Fatal(err)
+	}
+	aP2, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aP2.Run([]string{"github.com", "jdoe", "--rotate"}); err != nil {
+		t.Fatal(err)
+	}
+	aP3, _, _, _, p3 := newTestApp(t, storePath, "old-master", now)
+	p3.confirm = true
+	p3.savedPW = "LegacyWifi!99"
+	if err := aP3.Run([]string{"create", "profile", "Home Wi-Fi", "--save-password"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture original derived passwords before master password change.
+	aBankOrig, outBankOrig, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aBankOrig.Run([]string{"bank.example.com", "-p"}); err != nil {
+		t.Fatal(err)
+	}
+	bankOrigPW := strings.TrimSpace(outBankOrig.String())
+
+	aGHOrig, outGHOrig, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aGHOrig.Run([]string{"github.com", "jdoe", "-p"}); err != nil {
+		t.Fatal(err)
+	}
+	ghOrigPW := strings.TrimSpace(outGHOrig.String())
+
+	// 1. Non-interactive `vp list profiles` prints all decrypted profiles sorted cleanly.
+	aListNonInt, outList, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aListNonInt.Run([]string{"list", "profiles"}); err != nil {
+		t.Fatalf("vp list profiles failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(outList.String()), "\n")
+	if len(lines) != 3 ||
+		lines[0] != "bank.example.com (Bank Personal) [alice]" ||
+		lines[1] != "github.com [jdoe]" ||
+		lines[2] != "home wi-fi" {
+		t.Fatalf("unexpected vp list profiles output:\n%s", outList.String())
+	}
+
+	// 2. Interactive `vp ls profiles` selects a profile and copies its password immediately.
+	aListInt, _, _, copiedList, pListInt := newTestApp(t, storePath, "old-master", now)
+	pListInt.interactive = true
+	pListInt.selectChoice = "bank.example.com (Bank Personal) [alice]"
+	if err := aListInt.Run([]string{"ls", "profiles"}); err != nil {
+		t.Fatalf("interactive vp ls profiles failed: %v", err)
+	}
+	if *copiedList != bankOrigPW {
+		t.Fatalf("interactive list profiles copied %q, want %q", *copiedList, bankOrigPW)
+	}
+
+	// 3. `vp update master` cancel leaves store untouched and displays exact warning.
+	aUpdCancel, _, errUpdCancel, _, pCancel := newTestApp(t, storePath, "old-master", now)
+	pCancel.confirm = false
+	var notice *NoticeError
+	if err := aUpdCancel.Run([]string{"update", "master"}); !errors.As(err, &notice) {
+		t.Fatalf("expected cancel NoticeError, got %v", err)
+	}
+	if !strings.Contains(errUpdCancel.String(), "Changing your master password triggers an encryption seed reroll, requiring your current derived passwords to be saved to the VoidPass store in order to preserve them.") {
+		t.Fatalf("unexpected update master warning: %q", errUpdCancel.String())
+	}
+
+	// 4. `vp update master` with wrong current master password aborts without modifying store.
+	aUpdWrong, _, _, _, pWrong := newTestApp(t, storePath, "wrong-master", now)
+	pWrong.confirm = true
+	if err := aUpdWrong.Run([]string{"update", "master"}); err == nil {
+		t.Fatalf("expected error on wrong current master password")
+	}
+
+	// 5. `vp update master` with mismatched confirmation aborts without modifying store.
+	aUpdMismatch, _, _, _, pMismatch := newTestApp(t, storePath, "old-master", now)
+	pMismatch.confirm = true
+	pMismatch.secretQueue = []string{"new-master", "typo-master"}
+	if err := aUpdMismatch.Run([]string{"update", "master"}); err == nil {
+		t.Fatalf("expected error on mismatched new master password")
+	}
+
+	// 6. Happy path `vp update master` re-encrypts all 3 profiles under "new-master".
+	aUpd, outUpd, _, _, pUpd := newTestApp(t, storePath, "old-master", now)
+	pUpd.confirm = true
+	pUpd.secretQueue = []string{"new-master", "new-master"}
+	if err := aUpd.Run([]string{"update", "master"}); err != nil {
+		t.Fatalf("vp update master failed: %v", err)
+	}
+	if strings.TrimSpace(outUpd.String()) != "Updated master password for 3 profiles." {
+		t.Fatalf("unexpected update master stdout: %q", outUpd.String())
+	}
+
+	// Old master password can no longer list any profiles in the store.
+	aListOld, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
+	if err := aListOld.Run([]string{"list", "profiles"}); !errors.As(err, &notice) {
+		t.Fatalf("expected no profiles found with old master password, got %v", err)
+	}
+
+	// New master password preserves ALL 3 passwords (bank derived, github rotated, wifi saved).
+	aBankNew, outBankNew, _, _, _ := newTestApp(t, storePath, "new-master", now)
+	if err := aBankNew.Run([]string{"Bank Personal", "-p"}); err != nil {
+		t.Fatalf("bank lookup with new master failed: %v", err)
+	}
+	if strings.TrimSpace(outBankNew.String()) != bankOrigPW {
+		t.Fatalf("bank password after master update = %q, want %q", strings.TrimSpace(outBankNew.String()), bankOrigPW)
+	}
+
+	aGHNew, outGHNew, _, _, _ := newTestApp(t, storePath, "new-master", now)
+	if err := aGHNew.Run([]string{"github.com", "jdoe", "-p"}); err != nil {
+		t.Fatalf("github lookup with new master failed: %v", err)
+	}
+	if strings.TrimSpace(outGHNew.String()) != ghOrigPW {
+		t.Fatalf("github password after master update = %q, want %q", strings.TrimSpace(outGHNew.String()), ghOrigPW)
+	}
+
+	aWifiNew, outWifiNew, _, _, _ := newTestApp(t, storePath, "new-master", now)
+	if err := aWifiNew.Run([]string{"Home Wi-Fi", "-p"}); err != nil {
+		t.Fatalf("wifi lookup with new master failed: %v", err)
+	}
+	if strings.TrimSpace(outWifiNew.String()) != "LegacyWifi!99" {
+		t.Fatalf("wifi password after master update = %q, want LegacyWifi!99", strings.TrimSpace(outWifiNew.String()))
+	}
+
+	// Rotating bank.example.com under new-master clears saved password and derives a fresh 16-char ruleset password.
+	aRotNew, outRotNew, _, _, _ := newTestApp(t, storePath, "new-master", now)
+	if err := aRotNew.Run([]string{"bank.example.com", "--rotate", "-p"}); err != nil {
+		t.Fatalf("rotate bank after master update failed: %v", err)
+	}
+	rotPW := strings.TrimSpace(outRotNew.String())
+	if rotPW == bankOrigPW || len(rotPW) != 16 {
+		t.Fatalf("expected fresh 16-char rotated password under new-master, got %q", rotPW)
 	}
 }

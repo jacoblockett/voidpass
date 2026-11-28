@@ -577,6 +577,12 @@ type ProfileMatch struct {
 	DuplicateIDs [][crypto.LookupIDSize]byte
 }
 
+// ListProfiles decrypts and returns all authenticated real primary profiles
+// across all salts in kr, deduplicated by newest RotatedAt and sorted cleanly.
+func (s *Store) ListProfiles(kr *Keyring) []ProfileMatch {
+	return s.scanProfiles(kr, nil)
+}
+
 // FindProfiles scans authenticated real primary envelopes across all salts in
 // kr and returns all stored profiles matching normalizedTarget by keyed
 // ProfileTag, legacy LookupID, or encrypted profile Name. Overlapping identical
@@ -585,12 +591,28 @@ func (s *Store) FindProfiles(kr *Keyring, normalizedTarget string) []ProfileMatc
 	if kr == nil || len(kr.All) == 0 || len(s.Rows) == 0 {
 		return nil
 	}
-
 	wantTags := make([]string, len(kr.All))
 	defaultLIDs := make([][crypto.LookupIDSize]byte, len(kr.All))
 	for i, k := range kr.All {
 		wantTags[i] = k.ProfileTag(normalizedTarget)
 		defaultLIDs[i] = k.LookupID(normalizedTarget)
+	}
+	return s.scanProfiles(kr, func(ki int, row Row, payload crypto.EnvelopePayload) (string, bool) {
+		matchedTag := payload.SiteTag == wantTags[ki] || (payload.SiteTag == "" && row.LookupID == defaultLIDs[ki])
+		matchedName := payload.Name != "" && normalize.CanonicalName(payload.Name) == normalizedTarget
+		if !matchedTag && !matchedName {
+			return "", false
+		}
+		if payload.Target != "" {
+			return payload.Target, true
+		}
+		return normalizedTarget, true
+	})
+}
+
+func (s *Store) scanProfiles(kr *Keyring, filter func(ki int, row Row, payload crypto.EnvelopePayload) (string, bool)) []ProfileMatch {
+	if kr == nil || len(kr.All) == 0 || len(s.Rows) == 0 {
+		return nil
 	}
 
 	type candidate struct {
@@ -613,27 +635,30 @@ func (s *Store) FindProfiles(kr *Keyring, normalizedTarget string) []ProfileMatc
 			if err != nil {
 				break
 			}
-			matchedTag := payload.SiteTag == wantTags[ki] || (payload.SiteTag == "" && row.LookupID == defaultLIDs[ki])
-			matchedName := payload.Name != "" && normalize.CanonicalName(payload.Name) == normalizedTarget
-			if matchedTag || matchedName {
-				canonTarget := payload.Target
-				if canonTarget == "" {
-					canonTarget = normalizedTarget
+			canonTarget := payload.Target
+			if filter != nil {
+				var ok bool
+				canonTarget, ok = filter(ki, row, payload)
+				if !ok {
+					break
 				}
-				pkey := normalize.RowKey(canonTarget, payload.Name, payload.Username, payload.Email)
-				cur, exists := byProfile[pkey]
-				if !exists {
-					byProfile[pkey] = &candidate{
-						match:    ProfileMatch{Row: row, Payload: payload},
-						keyOrder: ki,
-					}
-				} else if row.RotatedAt > cur.match.Row.RotatedAt || (row.RotatedAt == cur.match.Row.RotatedAt && ki < cur.keyOrder) {
-					dups := append(cur.match.DuplicateIDs, cur.match.Row.LookupID)
-					cur.match = ProfileMatch{Row: row, Payload: payload, DuplicateIDs: dups}
-					cur.keyOrder = ki
-				} else {
-					cur.match.DuplicateIDs = append(cur.match.DuplicateIDs, row.LookupID)
+			}
+			pkey := normalize.RowKey(canonTarget, payload.Name, payload.Username, payload.Email)
+			if canonTarget == "" && payload.Name == "" && payload.Username == "" && payload.Email == "" {
+				pkey = string(row.LookupID[:])
+			}
+			cur, exists := byProfile[pkey]
+			if !exists {
+				byProfile[pkey] = &candidate{
+					match:    ProfileMatch{Row: row, Payload: payload},
+					keyOrder: ki,
 				}
+			} else if row.RotatedAt > cur.match.Row.RotatedAt || (row.RotatedAt == cur.match.Row.RotatedAt && ki < cur.keyOrder) {
+				dups := append(cur.match.DuplicateIDs, cur.match.Row.LookupID)
+				cur.match = ProfileMatch{Row: row, Payload: payload, DuplicateIDs: dups}
+				cur.keyOrder = ki
+			} else {
+				cur.match.DuplicateIDs = append(cur.match.DuplicateIDs, row.LookupID)
 			}
 			break
 		}
@@ -645,6 +670,9 @@ func (s *Store) FindProfiles(kr *Keyring, normalizedTarget string) []ProfileMatc
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
+		if filter == nil && matches[i].Payload.Target != matches[j].Payload.Target {
+			return matches[i].Payload.Target < matches[j].Payload.Target
+		}
 		li := normalize.ProfileLabel(matches[i].Payload.Name, matches[i].Payload.Username, matches[i].Payload.Email)
 		lj := normalize.ProfileLabel(matches[j].Payload.Name, matches[j].Payload.Username, matches[j].Payload.Email)
 		if li != lj {
@@ -653,6 +681,68 @@ func (s *Store) FindProfiles(kr *Keyring, normalizedTarget string) []ProfileMatc
 		return matches[i].Payload.Target < matches[j].Payload.Target
 	})
 	return matches
+}
+
+// Rekey decrypts all real profiles under oldKR, preserves each derived password
+// via deriveCurrentPW into SavedPassword when not already saved, generates a
+// fresh global_salt and chaff pool, and re-encrypts every profile under
+// newMasterPW. Returns the number of re-encrypted profiles.
+func (s *Store) Rekey(oldKR *Keyring, newMasterPW string, initialChaff int, deriveCurrentPW func(row Row, payload crypto.EnvelopePayload) (string, error)) (int, error) {
+	profiles := s.ListProfiles(oldKR)
+	if len(profiles) == 0 {
+		return 0, nil
+	}
+
+	chaffCount := initialChaff
+	if chaffCount < 0 {
+		chaffCount = 0
+	}
+	if existingChaff := len(s.Rows) - len(profiles); existingChaff > chaffCount {
+		chaffCount = existingChaff
+	}
+
+	next, err := New(s.Header.Argon2, chaffCount)
+	if err != nil {
+		return 0, err
+	}
+	for name, r := range s.Rulesets {
+		next.Rulesets[name] = r
+	}
+
+	newKR, err := next.DeriveKeyring(newMasterPW)
+	if err != nil {
+		return 0, err
+	}
+
+	for _, m := range profiles {
+		payload := m.Payload
+		if payload.SavedPassword == "" && deriveCurrentPW != nil {
+			pw, err := deriveCurrentPW(m.Row, payload)
+			if err != nil {
+				return 0, err
+			}
+			payload.SavedPassword = pw
+		}
+
+		rowKey := normalize.RowKey(payload.Target, payload.Name, payload.Username, payload.Email)
+		newLID := newKR.Primary.LookupID(rowKey)
+		payload.SiteTag = newKR.Primary.ProfileTag(payload.Target)
+
+		var rotSalt [crypto.RotSaltSize]byte
+		if err := crypto.RandomBytes(rotSalt[:]); err != nil {
+			return 0, err
+		}
+		if err := next.UpsertProfileDeferredChaff(newKR, newLID, rotSalt, m.Row.RotatedAt, m.Row.Ruleset, payload); err != nil {
+			return 0, err
+		}
+	}
+
+	if err := next.MutateChaff(newKR); err != nil {
+		return 0, err
+	}
+
+	*s = *next
+	return len(profiles), nil
 }
 
 // ReplaceProfileKey atomically replaces an existing profile's old lookup_id row

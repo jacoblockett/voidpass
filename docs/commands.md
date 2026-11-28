@@ -76,11 +76,12 @@ vp delete ruleset <name> [--force]     # alias: rm
 ```text
 vp create profile <profile> [username|email] [flags]
 vp get profile <profile> [name|username|email]
+vp list profiles [-p]                                # alias: ls
 vp update profile <profile> [name|username|email] [flags]
 vp delete profile <profile> [name|username|email]     # alias: rm
 ```
 
-There is no `vp list profiles` command because VoidPass never stores plaintext profile names or addresses on disk.
+`vp list profiles` prompts for your master password and decrypts stored profiles in memory. In interactive terminals, type `/` to filter and press `Enter` to copy the selected profile's password (add `-p` to also print it). When piped or non-interactive, it prints each profile on its own line.
 
 | Flag | Short | Description |
 | --- | --- | --- |
@@ -110,12 +111,14 @@ If `update profile` changes anything that can affect password generation (userna
 ```text
 vp export [directory]
 vp import <file> [--overwrite]
+vp update master
 vp store
 ```
 
 - `vp export` saves your store to `./vpstore` in your current directory.
 - `vp export ./backups` creates missing directories automatically and saves to `./backups/vpstore` (include a file extension such as `vp export ./backups/work.vp` to specify a custom filename).
 - `vp import <file>` auto-detects VoidPass store backups (merging newer rotations and prompting on ruleset conflicts unless `--overwrite` is passed) as well as unencrypted exports from major password managers and browsers.
+- `vp update master` changes your VoidPass master password, saving current derived passwords into the store to preserve them and re-encrypting every profile under a fresh salt. Rotate profiles afterward to clear saved passwords from disk.
 - `vp store` opens your local store location in the system file explorer.
 
 ## Version

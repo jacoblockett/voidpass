@@ -559,3 +559,83 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 		t.Fatalf("machine C missing multi-chunk profile from B: matches=%d", len(got))
 	}
 }
+
+func TestListProfilesAndRekey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store")
+
+	st, err := New(testParams(), 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSalt := st.Header.GlobalSalt
+	oldKR, err := st.DeriveKeyring("old-master")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st.Rulesets["bank"] = ruleset.Ruleset{Length: 16, Charset: ruleset.PresetAlnum}
+	var rs1, rs2 [crypto.RotSaltSize]byte
+	_ = crypto.RandomBytes(rs1[:])
+	_ = crypto.RandomBytes(rs2[:])
+
+	_ = st.UpsertProfile(oldKR, oldKR.Primary.LookupID("github.com\x00alice"), rs1, 1000, "", crypto.EnvelopePayload{
+		SiteTag:  oldKR.Primary.ProfileTag("github.com"),
+		Target:   "github.com",
+		Username: "alice",
+		Note:     "derived-note",
+	})
+	_ = st.UpsertProfile(oldKR, oldKR.Primary.LookupID("bank.example.com"), rs2, 2000, "bank", crypto.EnvelopePayload{
+		SiteTag:       oldKR.Primary.ProfileTag("bank.example.com"),
+		Target:        "bank.example.com",
+		SavedPassword: "already-saved",
+	})
+
+	listed := st.ListProfiles(oldKR)
+	if len(listed) != 2 || listed[0].Payload.Target != "bank.example.com" || listed[1].Payload.Target != "github.com" {
+		t.Fatalf("unexpected ListProfiles output: %+v", listed)
+	}
+
+	count, err := st.Rekey(oldKR, "new-master", 25, func(row Row, payload crypto.EnvelopePayload) (string, error) {
+		return "preserved-" + payload.Target, nil
+	})
+	if err != nil || count != 2 {
+		t.Fatalf("Rekey failed: count=%d err=%v", count, err)
+	}
+	if st.Header.GlobalSalt == oldSalt {
+		t.Fatalf("Rekey must generate a fresh global_salt")
+	}
+	if err := st.Save(path); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Old master password must decrypt zero profiles after Rekey.
+	oldAfter, err := reloaded.DeriveKeyring("old-master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotOld := reloaded.ListProfiles(oldAfter); len(gotOld) != 0 {
+		t.Fatalf("expected 0 profiles with old master password, got %d", len(gotOld))
+	}
+
+	// New master password decrypts both profiles with preserved passwords + rulesets.
+	newKR, err := reloaded.DeriveKeyring("new-master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotNew := reloaded.ListProfiles(newKR)
+	if len(gotNew) != 2 {
+		t.Fatalf("expected 2 profiles with new master password, got %d", len(gotNew))
+	}
+	if gotNew[0].Payload.SavedPassword != "already-saved" || gotNew[0].Row.Ruleset != "bank" {
+		t.Fatalf("bank profile corrupted after rekey: %+v", gotNew[0])
+	}
+	if gotNew[1].Payload.SavedPassword != "preserved-github.com" || gotNew[1].Payload.Note != "derived-note" {
+		t.Fatalf("github profile corrupted after rekey: %+v", gotNew[1])
+	}
+}

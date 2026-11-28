@@ -108,11 +108,13 @@ vp example.com admin -t       # live TOTP code + remaining seconds
 vp example.com admin --info   # all stored metadata
 ```
 
-Export and import your local store:
+Export, import, or update your master password:
 
 ```bash
+vp list profiles              # browse and filter stored profiles (Enter copies password)
 vp export
 vp import vpstore
+vp update master
 ```
 
 ## Documentation

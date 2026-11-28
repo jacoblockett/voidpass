@@ -222,6 +222,7 @@ func (a *App) runInteractiveProfileMenu() error {
 	for {
 		a.setBackEnabled(a.backDepth > 0)
 		choice, err := a.Prompter.Select("What would you like to do with profiles?", []string{
+			"List profiles",
 			"Create profile",
 			"Inspect profile",
 			"Update profile",
@@ -232,6 +233,8 @@ func (a *App) runInteractiveProfileMenu() error {
 		}
 		pop := a.pushBackDepth()
 		switch choice {
+		case "List profiles":
+			err = a.cmdListProfiles(nil)
 		case "Create profile":
 			err = a.cmdCreateProfile(nil)
 		case "Inspect profile":
@@ -312,6 +315,7 @@ func (a *App) runInteractiveStoreMenu() error {
 		choice, err := a.Prompter.Select("What would you like to do with your store?", []string{
 			"Export store",
 			"Import store",
+			"Update master password",
 			"Open in explorer",
 		})
 		if err != nil {
@@ -338,6 +342,8 @@ func (a *App) runInteractiveStoreMenu() error {
 			}
 		case "Import store":
 			err = a.cmdImport(nil)
+		case "Update master password":
+			err = a.cmdUpdateMaster(nil)
 		case "Open in explorer":
 			err = a.cmdStore(nil)
 		}
@@ -356,8 +362,12 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 		rest := args
 		if promptedNoun {
 			a.setBackEnabled(a.backDepth > 0)
+			options := []string{"profile", "ruleset"}
+			if verb == "update" {
+				options = append(options, "master")
+			}
 			var err error
-			noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"profile", "ruleset"})
+			noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), options)
 			if err != nil {
 				return err
 			}
@@ -394,11 +404,21 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 			case "delete":
 				err = a.cmdDeleteProfile(rest)
 			}
+		case "master":
+			if verb == "update" {
+				err = a.cmdUpdateMaster(rest)
+			} else {
+				err = fmt.Errorf("unknown resource %q for %q (expected 'profile' or 'ruleset')", noun, verb)
+			}
 		case "-h", "--help":
 			a.printHelp()
 			err = nil
 		default:
-			err = fmt.Errorf("unknown resource %q for %q (expected 'profile' or 'ruleset')", noun, verb)
+			if verb == "update" {
+				err = fmt.Errorf("unknown resource %q for %q (expected 'profile', 'ruleset', or 'master')", noun, verb)
+			} else {
+				err = fmt.Errorf("unknown resource %q for %q (expected 'profile' or 'ruleset')", noun, verb)
+			}
 		}
 		if pop != nil {
 			pop()
@@ -411,19 +431,48 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 }
 
 func (a *App) dispatchList(args []string) error {
-	if len(args) == 0 {
-		return a.cmdListRulesets(nil)
-	}
-	switch strings.ToLower(args[0]) {
-	case "ruleset", "rulesets":
-		return a.cmdListRulesets(args[1:])
-	case "profile", "profiles":
-		return noticef("listing profiles is unsupported because VoidPass never stores plaintext profile names on disk")
-	case "-h", "--help":
-		a.printHelp()
-		return nil
-	default:
-		return fmt.Errorf("unknown resource %q for 'list' (supported: rulesets)", args[0])
+	promptedNoun := len(args) == 0
+	for {
+		noun := ""
+		rest := args
+		if promptedNoun {
+			if !a.Prompter.IsInteractive() {
+				return fmt.Errorf("missing resource for 'list' (expected 'profiles' or 'rulesets')")
+			}
+			a.setBackEnabled(a.backDepth > 0)
+			var err error
+			noun, err = a.Prompter.Select("What would you like to list?", []string{"profiles", "rulesets"})
+			if err != nil {
+				return err
+			}
+		} else {
+			noun = strings.ToLower(args[0])
+			rest = args[1:]
+		}
+
+		var pop func()
+		if promptedNoun {
+			pop = a.pushBackDepth()
+		}
+		var err error
+		switch noun {
+		case "ruleset", "rulesets":
+			err = a.cmdListRulesets(rest)
+		case "profile", "profiles":
+			err = a.cmdListProfiles(rest)
+		case "-h", "--help":
+			a.printHelp()
+			err = nil
+		default:
+			err = fmt.Errorf("unknown resource %q for 'list' (supported: profiles, rulesets)", noun)
+		}
+		if pop != nil {
+			pop()
+		}
+		if promptedNoun && errors.Is(err, ui.ErrBack) {
+			continue
+		}
+		return err
 	}
 }
 
@@ -490,12 +539,14 @@ Ruleset Commands:
 Profile Commands:
   vp create profile <profile> [username|email] [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
   vp get profile <profile> [name|username|email]
+  vp list profiles [-p]
   vp update profile <profile> [name|username|email] [profile flags...] [--append-note] [--clear-*]
   vp delete profile <profile> [name|username|email]
 
 Portability & Store:
   vp export [directory]
   vp import <file> [--overwrite]
+  vp update master
   vp store
 
 Info:

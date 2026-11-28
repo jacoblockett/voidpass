@@ -5,8 +5,8 @@
 ## What Stays Off Disk
 
 - **Derived passwords** are never saved to disk, not even encrypted.
-- **Optional saved passwords:** If you explicitly opt in with `--save-password` (or import from an external password manager) to store a pre-existing password for a profile, VoidPass warns you first, encrypts it inside the profile's fixed-size envelope, and deletes it automatically if you later run `--rotate`.
-- **Plaintext profile names and addresses** are never written to disk. Because profiles are indexed with one-way keyed hashes and encrypted envelopes, there is no `vp list profiles` command.
+- **Optional saved passwords:** If you explicitly opt in with `--save-password`, import from an external password manager, or change your master password with `vp update master`, VoidPass warns you first, encrypts those passwords inside each profile's fixed-size envelope, and deletes them automatically when you later run `--rotate`.
+- **Plaintext profile names and addresses** are never written to disk. `vp list profiles` decrypts authenticated envelopes in memory using your master password without exposing anything on disk.
 - **No machine-specific keys:** Any machine with your master password and store (or export file) can unlock your data.
 
 ## Local Store

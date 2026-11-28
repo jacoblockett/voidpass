@@ -1062,6 +1062,108 @@ func (a *App) cmdDeleteProfile(args []string) error {
 	return nil
 }
 
+func (a *App) cmdListProfiles(args []string) error {
+	fs := pflag.NewFlagSet("list profiles", pflag.ContinueOnError)
+	var printOut bool
+	fs.BoolVarP(&printOut, "print", "p", false, "print selected profile password to stdout")
+	a.configureFlagSet(
+		fs,
+		"vp list profiles [-p]",
+		"Decrypt and list stored profiles. In interactive mode, type / to filter and press Enter to copy a profile's password.",
+		nil,
+	)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	st, _, exists, err := a.loadStoreIfExists()
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return noticef("no profiles stored")
+	}
+
+	var (
+		masterPW string
+		profiles []store.ProfileMatch
+		chosen   store.ProfileMatch
+	)
+
+	step := 0
+	for step < 2 {
+		switch step {
+		case 0:
+			a.setBackEnabled(a.backDepth > 0)
+			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
+			if err != nil {
+				return err
+			}
+			kr, err := st.DeriveKeyring(masterPW)
+			if err != nil {
+				return err
+			}
+			profiles = st.ListProfiles(kr)
+			if len(profiles) == 0 {
+				return noticef("no profiles found")
+			}
+			if !a.Prompter.IsInteractive() {
+				for _, m := range profiles {
+					fmt.Fprintln(a.Stdout, formatProfileListItem(m))
+				}
+				return nil
+			}
+			step = 1
+
+		case 1:
+			options := make([]string, 0, len(profiles))
+			byOption := make(map[string]store.ProfileMatch, len(profiles))
+			for _, m := range profiles {
+				opt := formatProfileListItem(m)
+				options = append(options, opt)
+				byOption[opt] = m
+			}
+			a.setBackEnabled(true)
+			choice, err := a.Prompter.Select("Select a profile (type / to filter):", options)
+			if errors.Is(err, ui.ErrBack) {
+				step = 0
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			chosen = byOption[choice]
+			step = 2
+		}
+	}
+
+	row := chosen.Row
+	payload := chosen.Payload
+	target := payload.Target
+	credSeed := normalize.CredentialSeed(payload.Username, payload.Email)
+	primaryID := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
+	relayLabel := normalize.RelayLabel(target, true, payload.Name, payload.Username, payload.Email, "")
+
+	a.warnIfExpired(target, primaryID, relayLabel, &row, payload)
+
+	var password string
+	if payload.SavedPassword != "" {
+		password = payload.SavedPassword
+	} else {
+		password, err = a.derivePasswordForRow(st, masterPW, target, credSeed, "", &row, payload, true)
+		if err != nil {
+			return err
+		}
+	}
+
+	return a.deliverSecret("Password", relayLabel, password, "", printOut)
+}
+
+func formatProfileListItem(m store.ProfileMatch) string {
+	relay := normalize.RelayLabel(m.Payload.Target, true, m.Payload.Name, m.Payload.Username, m.Payload.Email, "")
+	return strings.TrimPrefix(relay, "profile ")
+}
+
 func resolveNoteInput(raw string) (string, error) {
 	if strings.HasPrefix(raw, "@") && len(raw) > 1 {
 		b, err := os.ReadFile(raw[1:])

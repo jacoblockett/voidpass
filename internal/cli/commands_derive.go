@@ -171,6 +171,11 @@ func (a *App) pickFromMatches(normTarget string, matches []store.ProfileMatch, a
 }
 
 func (a *App) derivePasswordForRow(st *store.Store, masterPW, normTarget, credSeed, rulesetOverride string, row *store.Row, payload crypto.EnvelopePayload, profileExists bool) (string, error) {
+	statelessRoot := crypto.DeriveStatelessMasterKey(masterPW)
+	return a.derivePasswordForRowFromRoot(st, statelessRoot, normTarget, credSeed, rulesetOverride, row, payload, profileExists)
+}
+
+func (a *App) derivePasswordForRowFromRoot(st *store.Store, statelessRoot []byte, normTarget, credSeed, rulesetOverride string, row *store.Row, payload crypto.EnvelopePayload, profileExists bool) (string, error) {
 	activeRule := ruleset.DefaultRuleset()
 	activeRuleName := ""
 	if rulesetOverride != "" {
@@ -195,7 +200,7 @@ func (a *App) derivePasswordForRow(st *store.Store, masterPW, normTarget, credSe
 	}
 
 	key := normalize.Key(normTarget, credSeed)
-	seed, err := crypto.DerivePasswordSeed(masterPW, key, rotSaltSlice, activeRule.CanonicalString())
+	seed, err := crypto.DerivePasswordSeedFromRoot(statelessRoot, key, rotSaltSlice, activeRule.CanonicalString())
 	if err != nil {
 		return "", err
 	}
@@ -458,20 +463,8 @@ func (a *App) cmdDerive(args []string) error {
 	}
 
 	// Non-blocking expiration check.
-	if profileExists && payload.Expires != "" {
-		if sp, err := duration.Parse(payload.Expires); err == nil {
-			rotatedAt := time.Unix(profileRow.RotatedAt, 0)
-			expiresAt := sp.Add(rotatedAt)
-			now := a.now()
-			if now.After(expiresAt) {
-				overdue := duration.FormatAge(now.Sub(expiresAt))
-				rotateHint := formatCLIArg(effectiveTarget)
-				if primaryID != "" && normalize.CanonicalName(primaryID) != effectiveTarget {
-					rotateHint = rotateHint + " " + formatCLIArg(primaryID)
-				}
-				printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", relayLabel, overdue, rotateHint))
-			}
-		}
+	if profileExists {
+		a.warnIfExpired(effectiveTarget, primaryID, relayLabel, profileRow, payload)
 	}
 
 	var password string
@@ -486,6 +479,27 @@ func (a *App) cmdDerive(args []string) error {
 	}
 
 	return a.deliverSecret("Password", relayLabel, password, "", printOut)
+}
+
+func (a *App) warnIfExpired(effectiveTarget, primaryID, relayLabel string, row *store.Row, payload crypto.EnvelopePayload) {
+	if row == nil || payload.Expires == "" {
+		return
+	}
+	sp, err := duration.Parse(payload.Expires)
+	if err != nil {
+		return
+	}
+	rotatedAt := time.Unix(row.RotatedAt, 0)
+	expiresAt := sp.Add(rotatedAt)
+	now := a.now()
+	if now.After(expiresAt) {
+		overdue := duration.FormatAge(now.Sub(expiresAt))
+		rotateHint := formatCLIArg(effectiveTarget)
+		if primaryID != "" && normalize.CanonicalName(primaryID) != effectiveTarget {
+			rotateHint = rotateHint + " " + formatCLIArg(primaryID)
+		}
+		printWarning(a.Stderr, fmt.Sprintf("password for %s expired %s ago. Rotate with: vp %s --rotate", relayLabel, overdue, rotateHint))
+	}
 }
 
 func formatCLIArg(s string) string {
