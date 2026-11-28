@@ -109,8 +109,11 @@ main() {
 				fi
 			done
 
-			if [ "$shell_name" = "fish" ] || [ -f "$fish_rc" ]; then
+			if [ "$shell_name" = "fish" ] || [ -f "$fish_rc" ] || command -v fish >/dev/null 2>&1; then
 				append_fish_path "$fish_rc" "$install_dir" "$is_default"
+				if command -v fish >/dev/null 2>&1; then
+					VP_FISH_DIR="$install_dir" fish -c 'fish_add_path "$VP_FISH_DIR"' 2>/dev/null || true
+				fi
 			fi
 
 			if [ "$shell_name" != "fish" ]; then

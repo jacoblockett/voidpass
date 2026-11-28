@@ -34,8 +34,10 @@ go install github.com/jacoblockett/voidpass/cmd/vp@latest
 ```bash
 git clone https://github.com/jacoblockett/voidpass.git
 cd voidpass
-go build -o vp ./cmd/vp
+go install ./cmd/vp
 ```
+
+Or build a local binary in the current directory with `go build -o vp ./cmd/vp` and run `./vp`.
 
 ## Quick Start
 
