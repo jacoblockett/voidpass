@@ -205,22 +205,7 @@ func (p *HuhPrompter) Select(title string, options []string) (string, error) {
 	if !p.IsInteractive() {
 		return "", fmt.Errorf("interactive selection requires a terminal: %s", title)
 	}
-	opts := make([]huh.Option[string], len(options))
-	for i, o := range options {
-		opts[i] = huh.NewOption(o, o)
-	}
-	var choice string
-	sel := huh.NewSelect[string]().
-		Title(title).
-		Options(opts...).
-		Value(&choice)
-	if len(opts) > 15 {
-		sel = sel.Height(15)
-	}
-	if err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, p.canBack); err != nil {
-		return "", err
-	}
-	return choice, nil
+	return runSelect(title, options, p.canBack)
 }
 
 func (p *HuhPrompter) MultiSelect(title string, options []string) ([]string, error) {

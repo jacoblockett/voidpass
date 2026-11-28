@@ -208,3 +208,59 @@ func TestSelectFilterEscDoesNotExitProgram(t *testing.T) {
 		t.Fatalf("expected Esc on unfiltered list to exit program")
 	}
 }
+
+func TestSelectModelFilterResetsViewportAndEscBehavior(t *testing.T) {
+	opts := make([]string, 30)
+	for i := range opts {
+		opts[i] = "item-" + string(rune('a'+(i%26))) + "-" + strings.Repeat("x", i%3)
+	}
+	opts[1] = "github.com (Work)"
+	opts[2] = "github.com (Personal)"
+	opts[25] = "my-github-mirror"
+
+	m := newSelectModel("Select a profile:", opts, true)
+
+	// Scroll down past the viewport height (to index 22).
+	for range 22 {
+		m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if m.cursor != 22 || m.offset == 0 {
+		t.Fatalf("expected scrolled state before filter: cursor=%d offset=%d", m.cursor, m.offset)
+	}
+
+	// Press '/' and type "github": cursor & offset must reset to 0 and all 3 matches must be visible.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	if !m.filtering || strings.Contains(m.View(), "exit") {
+		t.Fatalf("expected filter mode active and esc exit hidden:\n%s", m.View())
+	}
+	for _, r := range "github" {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if m.cursor != 0 || m.offset != 0 || len(m.filtered) != 3 {
+		t.Fatalf("expected cursor=0 offset=0 len=3 after filter, got cursor=%d offset=%d len=%d", m.cursor, m.offset, len(m.filtered))
+	}
+	v := m.View()
+	for _, want := range []string{"github.com (Work)", "github.com (Personal)", "my-github-mirror"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("expected %q visible in filtered view:\n%s", want, v)
+		}
+	}
+
+	// Esc leaves filter mode (sets filter), does NOT exit program.
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.filtering || m.exited || m.done || strings.Contains(m.View(), "exit") {
+		t.Fatalf("Esc while filtering should lock filter, not exit: filtering=%v exited=%v done=%v", m.filtering, m.exited, m.done)
+	}
+
+	// Esc again clears filter back to all 30 items, does NOT exit program.
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if len(m.filtered) != 30 || m.exited || m.done || !strings.Contains(m.View(), "exit") {
+		t.Fatalf("Esc with locked filter should clear filter: len=%d exited=%v done=%v", len(m.filtered), m.exited, m.done)
+	}
+
+	// Esc on unfiltered list exits cleanly.
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.exited || !m.done {
+		t.Fatalf("expected Esc on unfiltered list to exit")
+	}
+}
