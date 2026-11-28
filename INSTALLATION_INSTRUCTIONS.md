@@ -15,7 +15,7 @@ If you want to run `vp` (or `vp.exe`) directly as a portable binary from this fo
 1. Double-click the downloaded `.tar.gz` file to extract it.
 2. Open **Terminal**.
 3. Type `sh ` (with a space after `sh`), drag `install.sh` from the extracted folder into the Terminal window, and press **Enter**.
-4. Open a new Terminal window and run `vp`.
+4. Open a new Terminal window (or run the `source` command printed by the installer) and run `vp`.
 
 ## Linux
 
@@ -24,4 +24,4 @@ If you want to run `vp` (or `vp.exe`) directly as a portable binary from this fo
    ```sh
    ./install.sh
    ```
-3. Open a new terminal and run `vp`.
+3. Open a new terminal (or run the `source` command printed by the installer) and run `vp`.
