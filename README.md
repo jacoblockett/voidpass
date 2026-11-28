@@ -1,6 +1,6 @@
 # VoidPass
 
-VoidPass (`vp`) is a cross-platform, semi-stateless command-line password manager written in Go.
+VoidPass is a cross-platform, semi-stateless command-line password manager written in Go.
 
 It derives passwords on the fly from your master password, site address, and optional username or email without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (profile name, username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local site profile in `~/.voidpass/store`.
 
@@ -8,11 +8,11 @@ It derives passwords on the fly from your master password, site address, and opt
 
 - **Stateless by default:** Recover passwords anywhere with just your master password and zero files.
 - **No passwords on disk:** Derived passwords are never stored.
-- **Multiple profiles per site:** Differentiate multiple accounts on the same site (such as `admin` and `user@example.com`) using case-sensitive usernames/emails seeded into password derivation, plus optional profile labels.
+- **Multiple profiles per site:** Differentiate multiple accounts on the same site using case-sensitive usernames/emails seeded into password derivation, plus optional profile labels.
 - **Custom rulesets:** Reusable rules for exact length, character sets, per-charset repetition caps, and minimum/maximum character counts.
 - **Quick password generator:** Run `vp generate` for a fast random alphanumeric password without a master password or store.
 - **Optional encrypted site data:** Store profile names, usernames, emails, notes, 2FA recovery codes, and TOTP seeds with unlimited per-site storage.
-- **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts (`Shift+Tab` goes back, `Esc` exits).
+- **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts.
 - **Portable export and merge:** Export your store and merge cleanly across devices.
 
 ## Install
@@ -20,8 +20,6 @@ It derives passwords on the fly from your master password, site address, and opt
 ### Prebuilt Release Archive
 
 Download the archive for your OS and architecture from [Releases](https://github.com/jacoblockett/voidpass/releases) and follow [INSTALLATION_INSTRUCTIONS.md](INSTALLATION_INSTRUCTIONS.md) (also included inside each archive).
-
-Each archive contains `vp` (or `vp.exe`), a local installer (`install.bat` on Windows, `install.sh` on macOS/Linux), `INSTALLATION_INSTRUCTIONS.md`, and `LICENSE`. You can also run `vp` directly as a portable binary without installing it.
 
 ### With Go
 
@@ -45,7 +43,7 @@ Derive a password (VoidPass always prompts for your master password with hidden 
 
 ```bash
 vp example.com
-vp example.com admin          # optional: include a case-sensitive username or email
+vp example.com admin          # specify a site profile name, username, or email
 vp example.com admin -p       # print to stdout instead of only copying
 ```
 
