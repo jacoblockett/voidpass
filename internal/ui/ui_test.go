@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/huh"
 )
 
 func TestProfileMenuCarouselWrapAround(t *testing.T) {
@@ -154,5 +155,56 @@ func TestRulesetMenuUnprefilledAndWrapAround(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	if m.items[m.cursor].key != "length" {
 		t.Fatalf("expected Down from save to wrap to length, got %q", m.items[m.cursor].key)
+	}
+}
+
+func TestSelectFilterEscDoesNotExitProgram(t *testing.T) {
+	var choice string
+	sel := huh.NewSelect[string]().
+		Title("Select a profile:").
+		Options(
+			huh.NewOption("github.com", "github.com"),
+			huh.NewOption("bank.example.com", "bank.example.com"),
+		).
+		Value(&choice)
+	form := huh.NewForm(huh.NewGroup(sel)).WithShowHelp(false)
+	m := &navModel{form: form, firstField: sel, showBack: true}
+	pumpCmd(m, m.Init(), 0)
+
+	// Unfiltered: help shows esc exit.
+	if !strings.Contains(m.View(), "exit") {
+		t.Fatalf("expected exit hint when not filtering, got:\n%s", m.View())
+	}
+
+	// Enter filter mode with '/': esc exit must disappear, and typing + Esc sets filter without exiting.
+	sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	if !m.formHandlesEsc() {
+		t.Fatalf("expected formHandlesEsc() true in filter mode")
+	}
+	if strings.Contains(m.View(), "exit") {
+		t.Fatalf("expected esc exit hint hidden while filtering, got:\n%s", m.View())
+	}
+	sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.exited || m.done {
+		t.Fatalf("Esc in filter mode must exit filter mode, not the program")
+	}
+
+	// Filter applied (ClearFilter active): help still hides esc exit, and Esc clears filter without exiting.
+	if !m.formHandlesEsc() || strings.Contains(m.View(), "exit") {
+		t.Fatalf("expected esc clear filter (not exit) while filter is applied, got:\n%s", m.View())
+	}
+	sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.exited || m.done {
+		t.Fatalf("Esc with applied filter must clear filter, not exit the program")
+	}
+
+	// Filter cleared: esc exit is back and Esc now exits cleanly.
+	if m.formHandlesEsc() || !strings.Contains(m.View(), "exit") {
+		t.Fatalf("expected esc exit hint restored after clearing filter, got:\n%s", m.View())
+	}
+	sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.exited || !m.done {
+		t.Fatalf("expected Esc on unfiltered list to exit program")
 	}
 }

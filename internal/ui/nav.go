@@ -36,15 +36,30 @@ func (m *navModel) Init() tea.Cmd {
 	return m.form.Init()
 }
 
+func (m *navModel) formHandlesEsc() bool {
+	for _, b := range m.form.KeyBinds() {
+		if b.Enabled() && key.Matches(tea.KeyMsg{Type: tea.KeyEsc}, b) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *navModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if km, ok := msg.(tea.KeyMsg); ok {
 		switch km.Type {
-		case tea.KeyEsc, tea.KeyCtrlC:
+		case tea.KeyCtrlC:
 			m.exited = true
 			m.done = true
 			return m, tea.Quit
+		case tea.KeyEsc:
+			if !m.formHandlesEsc() {
+				m.exited = true
+				m.done = true
+				return m, tea.Quit
+			}
 		case tea.KeyShiftTab:
-			if m.firstField == nil || m.form.GetFocusedField() == m.firstField {
+			if !m.formHandlesEsc() && (m.firstField == nil || m.form.GetFocusedField() == m.firstField) {
 				if m.showBack {
 					m.wentBack = true
 					m.done = true
@@ -101,10 +116,12 @@ func (m *navModel) View() string {
 		}
 		binds = append(binds, b)
 	}
-	if m.showBack && !hasBack {
+	if m.showBack && !hasBack && !m.formHandlesEsc() {
 		binds = append(binds, backKeyBind)
 	}
-	binds = append(binds, exitKeyBind)
+	if !m.formHandlesEsc() {
+		binds = append(binds, exitKeyBind)
+	}
 
 	helpView := m.form.Help().ShortHelpView(binds)
 	if helpView == "" {
