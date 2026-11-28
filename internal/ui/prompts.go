@@ -213,7 +213,6 @@ func (p *HuhPrompter) Select(title string, options []string) (string, error) {
 	sel := huh.NewSelect[string]().
 		Title(title).
 		Options(opts...).
-		Filtering(true).
 		Value(&choice)
 	if len(opts) > 15 {
 		sel = sel.Height(15)

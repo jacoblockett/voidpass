@@ -1124,7 +1124,7 @@ func (a *App) cmdListProfiles(args []string) error {
 				byOption[opt] = m
 			}
 			a.setBackEnabled(true)
-			choice, err := a.Prompter.Select("Select a profile (type / to filter):", options)
+			choice, err := a.Prompter.Select("Select a profile:", options)
 			if errors.Is(err, ui.ErrBack) {
 				step = 0
 				continue
