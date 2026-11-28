@@ -26,7 +26,7 @@ vp import vpstore
 ```
 
 - On a new machine with no existing store, `vp import` initializes your store from the backup so future syncs merge cleanly.
-- On an existing store, `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets.
+- On an existing store, `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets. Stores initialized independently on separate machines merge seamlessly as well.
 - Pass `--overwrite` to force incoming rows and rulesets to win all conflicts.
 
 ## Importing from Another Password Manager
@@ -46,7 +46,7 @@ vp import vpstore
 - NordPass
 - Proton Pass
 
-VoidPass retains site address, profile name, username, email, saved password, note, and TOTP, appending non-metadata extra columns to the note. For Imcrypt exports, custom rulesets and password expiration intervals are also imported and bound automatically. Any items that cannot be imported are written to `vp_import_failed.csv` in the same directory as the source file. Because imported logins store fixed passwords on disk, rotate them with `vp <site> --rotate` as soon as possible and delete the unencrypted export file when finished.
+VoidPass retains the profile address or name (URL-less logins use their title as the profile name), label name, username, email, saved password, note, and TOTP, appending non-metadata extra columns to the note. For Imcrypt exports, custom rulesets and password expiration intervals are also imported and bound automatically. Any items that cannot be imported are written to `vp_import_failed.csv` in the same directory as the source file. Because imported logins store fixed passwords on disk, rotate them with `vp <profile> --rotate` as soon as possible and delete the unencrypted export file when finished.
 
 ## Multi-Device Sync
 
@@ -54,4 +54,4 @@ VoidPass retains site address, profile name, username, email, saved password, no
 2. Copy `vpstore` to Machine B (USB, cloud drive, Syncthing, `scp`).
 3. Merge on Machine B: `vp import vpstore`
 
-Stateless accounts (unrotated, default ruleset, no attached site data) need no syncing at all.
+Stateless profiles (unrotated, default ruleset, no attached profile data) need no syncing at all.

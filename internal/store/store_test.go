@@ -34,6 +34,7 @@ func TestStoreSaveLoadUpsertDeleteAndChaff(t *testing.T) {
 	now := time.Now().Unix()
 
 	payload := crypto.EnvelopePayload{
+		Target:        "bank.example.com",
 		Rotated:       true,
 		Expires:       "90d",
 		Note:          "checking account",
@@ -41,7 +42,7 @@ func TestStoreSaveLoadUpsertDeleteAndChaff(t *testing.T) {
 		TOTP:          "JBSWY3DPEHPK3PXP",
 	}
 
-	if err := st.UpsertSite(kr, lid, rotSalt, now, "banking", payload); err != nil {
+	if err := st.UpsertProfile(kr, lid, rotSalt, now, "banking", payload); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Save(path); err != nil {
@@ -56,15 +57,15 @@ func TestStoreSaveLoadUpsertDeleteAndChaff(t *testing.T) {
 		t.Fatalf("expected 41 rows (40 chaff + 1 real), got %d", len(loaded.Rows))
 	}
 
-	row, gotPayload, found, err := loaded.ReadSite(kr, lid)
+	row, gotPayload, found, err := loaded.ReadProfile(kr, lid)
 	if err != nil || !found {
-		t.Fatalf("ReadSite failed: found=%v err=%v", found, err)
+		t.Fatalf("ReadProfile failed: found=%v err=%v", found, err)
 	}
 	if row.Ruleset != "banking" || gotPayload.Note != "checking account" || !gotPayload.Rotated {
 		t.Fatalf("unexpected row/payload: row=%+v payload=%+v", row.Ruleset, gotPayload)
 	}
 
-	// Real ruleset ref count must only count real sites, never chaff decoys.
+	// Real ruleset ref count must only count real profiles, never chaff decoys.
 	if refs := loaded.CountRealRulesetRefs(kr, "banking"); refs != 1 {
 		t.Fatalf("expected 1 real ref to banking, got %d", refs)
 	}
@@ -78,16 +79,16 @@ func TestStoreSaveLoadUpsertDeleteAndChaff(t *testing.T) {
 		t.Fatalf("expected 0 refs after clear, got %d", refs)
 	}
 
-	// DeleteSite must replace row with fresh chaff (row count stays 41!)
-	existed, err := loaded.DeleteSite(kr, lid)
+	// DeleteProfile must replace row with fresh chaff (row count stays 41).
+	existed, err := loaded.DeleteProfile(kr, lid)
 	if err != nil || !existed {
-		t.Fatalf("DeleteSite failed: existed=%v err=%v", existed, err)
+		t.Fatalf("DeleteProfile failed: existed=%v err=%v", existed, err)
 	}
 	if len(loaded.Rows) != 41 {
-		t.Fatalf("DeleteSite changed row count to %d (want 41)", len(loaded.Rows))
+		t.Fatalf("DeleteProfile changed row count to %d (want 41)", len(loaded.Rows))
 	}
-	if _, _, stillThere, _ := loaded.ReadSite(kr, lid); stillThere {
-		t.Fatalf("deleted site should no longer exist")
+	if _, _, stillThere, _ := loaded.ReadProfile(kr, lid); stillThere {
+		t.Fatalf("deleted profile should no longer exist")
 	}
 }
 
@@ -108,8 +109,8 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 	_ = crypto.RandomBytes(rs1[:])
 	_ = crypto.RandomBytes(rs2[:])
 
-	_ = stA.UpsertSite(krA, lid1, rs1, 1000, "", crypto.EnvelopePayload{SiteTag: krA.Primary.SiteTag("github.com"), Note: "v1"})
-	_ = stA.UpsertSite(krA, lid2, rs2, 1000, "corp", crypto.EnvelopePayload{SiteTag: krA.Primary.SiteTag("corp.example.com"), Note: "corp"})
+	_ = stA.UpsertProfile(krA, lid1, rs1, 1000, "", crypto.EnvelopePayload{SiteTag: krA.Primary.ProfileTag("github.com"), Target: "github.com", Note: "v1"})
+	_ = stA.UpsertProfile(krA, lid2, rs2, 1000, "corp", crypto.EnvelopePayload{SiteTag: krA.Primary.ProfileTag("corp.example.com"), Target: "corp.example.com", Note: "corp"})
 
 	// Selective export of only corp.example.com must include corp ruleset + fresh chaff.
 	selBytes, found, err := stA.ExportSelective(krA, [][crypto.LookupIDSize]byte{lid2}, 30)
@@ -143,7 +144,7 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 
 	var rs1New [crypto.RotSaltSize]byte
 	_ = crypto.RandomBytes(rs1New[:])
-	_ = stB.UpsertSite(krA, lid1, rs1New, 2000, "", crypto.EnvelopePayload{SiteTag: krA.Primary.SiteTag("github.com"), Rotated: true, Note: "v2-from-B"})
+	_ = stB.UpsertProfile(krA, lid1, rs1New, 2000, "", crypto.EnvelopePayload{SiteTag: krA.Primary.ProfileTag("github.com"), Target: "github.com", Rotated: true, Note: "v2-from-B"})
 
 	bBytes, err := stB.ExportFull(krA)
 	if err != nil {
@@ -157,7 +158,7 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 	if res.RowsUpdated < 1 {
 		t.Fatalf("expected newer row from B to update A: %+v", res)
 	}
-	_, payload, ok, err := stA.ReadSite(krA, lid1)
+	_, payload, ok, err := stA.ReadProfile(krA, lid1)
 	if err != nil || !ok || payload.Note != "v2-from-B" {
 		t.Fatalf("blind merge did not retain newer row: ok=%v err=%v payload=%+v", ok, err, payload)
 	}
@@ -193,21 +194,21 @@ func TestSelectiveExportAndBlindImportMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	matchesC := stC.FindSitesByAddress(krC, "github.com")
+	matchesC := stC.FindProfiles(krC, "github.com")
 	if len(matchesC) != 1 || matchesC[0].Payload.Note != "v2-from-B" {
 		t.Fatalf("expected cross-salt github.com match on C, got %+v", matchesC)
 	}
-	// Wrong master password must NOT decrypt any imported rows!
+	// Wrong master password must NOT decrypt any imported rows.
 	krWrong, err := stC.DeriveKeyring("wrong-master")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotWrong := stC.FindSitesByAddress(krWrong, "github.com"); len(gotWrong) != 0 {
+	if gotWrong := stC.FindProfiles(krWrong, "github.com"); len(gotWrong) != 0 {
 		t.Fatalf("wrong master password should not decrypt imported rows, got %+v", gotWrong)
 	}
 }
 
-func TestFindSitesByAddressSiteTag(t *testing.T) {
+func TestFindProfilesByTagAndEncryptedName(t *testing.T) {
 	st, err := New(testParams(), 30)
 	if err != nil {
 		t.Fatal(err)
@@ -217,23 +218,28 @@ func TestFindSitesByAddressSiteTag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tagZoom := kr.Primary.SiteTag("zoom.us")
-	tagOther := kr.Primary.SiteTag("example.com")
+	tagZoom := kr.Primary.ProfileTag("zoom.us")
+	tagOther := kr.Primary.ProfileTag("example.com")
+	tagBank := kr.Primary.ProfileTag("bank.example.com")
 
-	addAccount := func(addr, user, email, tag string) {
+	addProfile := func(target, name, user, email, tag string) {
 		seed := user
 		if seed == "" {
 			seed = email
 		}
-		key := addr
-		if seed != "" {
-			key = addr + "\x00" + seed
+		key := target
+		if name != "" || (user != "" && email != "") {
+			key = target + "\x00n:" + name + "\x00u:" + user + "\x00m:" + email
+		} else if seed != "" {
+			key = target + "\x00" + seed
 		}
 		lid := kr.Primary.LookupID(key)
 		var rs [crypto.RotSaltSize]byte
 		_ = crypto.RandomBytes(rs[:])
-		if err := st.UpsertSite(kr, lid, rs, 1000, "", crypto.EnvelopePayload{
+		if err := st.UpsertProfile(kr, lid, rs, 1000, "", crypto.EnvelopePayload{
 			SiteTag:  tag,
+			Target:   target,
+			Name:     name,
 			Username: user,
 			Email:    email,
 			Note:     "note-" + seed,
@@ -242,23 +248,37 @@ func TestFindSitesByAddressSiteTag(t *testing.T) {
 		}
 	}
 
-	addAccount("zoom.us", "", "", tagZoom)
-	addAccount("zoom.us", "", "studio1@corp.com", tagZoom)
-	addAccount("zoom.us", "studio2", "studio2@corp.com", tagZoom)
-	addAccount("example.com", "admin", "", tagOther)
+	addProfile("zoom.us", "", "", "", tagZoom)
+	addProfile("zoom.us", "", "", "studio1@corp.com", tagZoom)
+	addProfile("zoom.us", "", "studio2", "studio2@corp.com", tagZoom)
+	addProfile("example.com", "Shared Label", "admin", "", tagOther)
+	addProfile("bank.example.com", "Shared Label", "checking", "", tagBank)
+	addProfile("bank.example.com", "Bank Personal", "alice", "", tagBank)
 
-	matches := st.FindSitesByAddress(kr, "zoom.us")
+	matches := st.FindProfiles(kr, "zoom.us")
 	if len(matches) != 3 {
-		t.Fatalf("expected 3 zoom.us accounts, got %d", len(matches))
+		t.Fatalf("expected 3 zoom.us profiles, got %d", len(matches))
 	}
 	if matches[0].Payload.Username != "" || matches[0].Payload.Email != "" ||
 		matches[1].Payload.Email != "studio1@corp.com" || matches[2].Payload.Username != "studio2" {
-		t.Fatalf("unexpected account order: %+v, %+v, %+v",
+		t.Fatalf("unexpected profile order: %+v, %+v, %+v",
 			matches[0].Payload, matches[1].Payload, matches[2].Payload)
 	}
 
-	if none := st.FindSitesByAddress(kr, "unknown.example.org"); len(none) != 0 {
-		t.Fatalf("expected 0 matches for unknown site, got %d", len(none))
+	// Lookup by encrypted Name (case-insensitive canonical match) returns the exact profile with its Target intact.
+	byName := st.FindProfiles(kr, "bank personal")
+	if len(byName) != 1 || byName[0].Payload.Target != "bank.example.com" || byName[0].Payload.Username != "alice" {
+		t.Fatalf("expected 1 match for 'bank personal', got %+v", byName)
+	}
+
+	// Two profiles across different targets sharing the same Name are NOT collapsed into one.
+	shared := st.FindProfiles(kr, "shared label")
+	if len(shared) != 2 {
+		t.Fatalf("expected 2 distinct profiles for 'shared label', got %d: %+v", len(shared), shared)
+	}
+
+	if none := st.FindProfiles(kr, "unknown.example.org"); len(none) != 0 {
+		t.Fatalf("expected 0 matches for unknown profile, got %d", len(none))
 	}
 }
 
@@ -275,21 +295,22 @@ func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Repetitive 6 KB text note compresses cleanly into a single row!
+	// 1. Repetitive 6 KB text note compresses cleanly into a single row.
 	lidComp := kr.Primary.LookupID("notes.example.com")
 	var rs1 [crypto.RotSaltSize]byte
 	_ = crypto.RandomBytes(rs1[:])
 	bigRepetitive := ""
 	for range 200 {
-		bigRepetitive += "Quarterly rotation note line for example site.\n"
+		bigRepetitive += "Quarterly rotation note line for example profile.\n"
 	}
 	beforeRows := len(st.Rows)
-	if err := st.UpsertSite(kr, lidComp, rs1, 1000, "", crypto.EnvelopePayload{
-		SiteTag: kr.Primary.SiteTag("notes.example.com"),
+	if err := st.UpsertProfile(kr, lidComp, rs1, 1000, "", crypto.EnvelopePayload{
+		SiteTag: kr.Primary.ProfileTag("notes.example.com"),
+		Target:  "notes.example.com",
 		Name:    "Notes",
 		Note:    bigRepetitive,
 	}); err != nil {
-		t.Fatalf("UpsertSite repetitive note failed: %v", err)
+		t.Fatalf("UpsertProfile repetitive note failed: %v", err)
 	}
 	if len(st.Rows) != beforeRows+1 {
 		t.Fatalf("expected compressible note to fit in 1 row, rows grew by %d", len(st.Rows)-beforeRows)
@@ -308,15 +329,16 @@ func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
 	var rs2 [crypto.RotSaltSize]byte
 	_ = crypto.RandomBytes(rs2[:])
 	hugePayload := crypto.EnvelopePayload{
-		SiteTag:       kr.Primary.SiteTag("huge.example.com"),
+		SiteTag:       kr.Primary.ProfileTag("huge.example.com"),
+		Target:        "huge.example.com",
 		Name:          "Huge",
 		Username:      "alice",
 		Note:          string(incompressible),
 		RecoveryCodes: []string{"REC-1", "REC-2", "REC-3"},
 	}
 	rowsBeforeHuge := len(st.Rows)
-	if err := st.UpsertSite(kr, lidHuge, rs2, 2000, "", hugePayload); err != nil {
-		t.Fatalf("UpsertSite huge multi-chunk failed: %v", err)
+	if err := st.UpsertProfile(kr, lidHuge, rs2, 2000, "", hugePayload); err != nil {
+		t.Fatalf("UpsertProfile huge multi-chunk failed: %v", err)
 	}
 	if len(st.Rows) <= rowsBeforeHuge+1 {
 		t.Fatalf("expected multiple continuation rows for incompressible 8KB note, rows grew by %d", len(st.Rows)-rowsBeforeHuge)
@@ -329,7 +351,7 @@ func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
 		}
 	}
 
-	// Save, reload, ReadSite, and FindSitesByAddress must all reassemble the exact payload.
+	// Save, reload, ReadProfile, and FindProfiles must all reassemble the exact payload.
 	if err := st.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -337,18 +359,18 @@ func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, gotHuge, found, err := reloaded.ReadSite(kr, lidHuge)
+	_, gotHuge, found, err := reloaded.ReadProfile(kr, lidHuge)
 	if err != nil || !found || gotHuge.Note != hugePayload.Note || gotHuge.Username != "alice" {
-		t.Fatalf("ReadSite huge mismatch: found=%v err=%v len=%d wantLen=%d", found, err, len(gotHuge.Note), len(hugePayload.Note))
+		t.Fatalf("ReadProfile huge mismatch: found=%v err=%v len=%d wantLen=%d", found, err, len(gotHuge.Note), len(hugePayload.Note))
 	}
 
-	// FindSitesByAddress must return ONLY the 1 primary match (never continuation chunks as separate sites).
-	matches := reloaded.FindSitesByAddress(kr, "huge.example.com")
+	// FindProfiles must return ONLY the 1 primary match (never continuation chunks as separate profiles).
+	matches := reloaded.FindProfiles(kr, "huge.example.com")
 	if len(matches) != 1 || matches[0].Payload.Note != hugePayload.Note {
-		t.Fatalf("FindSitesByAddress expected 1 reassembled match, got %d", len(matches))
+		t.Fatalf("FindProfiles expected 1 reassembled match, got %d", len(matches))
 	}
 
-	// Selective export + blind import preserves the entire multi-chunk chain!
+	// Selective export + blind import preserves the entire multi-chunk chain.
 	selBytes, selFound, err := reloaded.ExportSelective(kr, [][crypto.LookupIDSize]byte{lidHuge}, 15)
 	if err != nil || selFound != 1 {
 		t.Fatalf("ExportSelective huge failed: found=%d err=%v", selFound, err)
@@ -361,17 +383,17 @@ func TestCompressedMultiChunkUnlimitedStorage(t *testing.T) {
 	if _, err := stB.Import(incSel, true, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	_, gotB, okB, err := stB.ReadSite(kr, lidHuge)
+	_, gotB, okB, err := stB.ReadProfile(kr, lidHuge)
 	if err != nil || !okB || gotB.Note != hugePayload.Note {
-		t.Fatalf("blind import of multi-chunk site failed: ok=%v err=%v len=%d", okB, err, len(gotB.Note))
+		t.Fatalf("blind import of multi-chunk profile failed: ok=%v err=%v len=%d", okB, err, len(gotB.Note))
 	}
 
-	// DeleteSite chaffs primary + all continuation chunks.
-	if deleted, err := reloaded.DeleteSite(kr, lidHuge); err != nil || !deleted {
-		t.Fatalf("DeleteSite huge failed: deleted=%v err=%v", deleted, err)
+	// DeleteProfile chaffs primary + all continuation chunks.
+	if deleted, err := reloaded.DeleteProfile(kr, lidHuge); err != nil || !deleted {
+		t.Fatalf("DeleteProfile huge failed: deleted=%v err=%v", deleted, err)
 	}
-	if _, _, stillThere, _ := reloaded.ReadSite(kr, lidHuge); stillThere {
-		t.Fatalf("deleted huge site should not exist")
+	if _, _, stillThere, _ := reloaded.ReadProfile(kr, lidHuge); stillThere {
+		t.Fatalf("deleted huge profile should not exist")
 	}
 }
 
@@ -393,13 +415,15 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 	var rsA1, rsA2 [crypto.RotSaltSize]byte
 	_ = crypto.RandomBytes(rsA1[:])
 	_ = crypto.RandomBytes(rsA2[:])
-	_ = stA.UpsertSite(krA, krA.Primary.LookupID("github.com\x00alice"), rsA1, 1000, "", crypto.EnvelopePayload{
-		SiteTag:  krA.Primary.SiteTag("github.com"),
+	_ = stA.UpsertProfile(krA, krA.Primary.LookupID("github.com\x00alice"), rsA1, 1000, "", crypto.EnvelopePayload{
+		SiteTag:  krA.Primary.ProfileTag("github.com"),
+		Target:   "github.com",
 		Username: "alice",
 		Note:     "old-on-A",
 	})
-	_ = stA.UpsertSite(krA, krA.Primary.LookupID("only-a.example.com\x00usera"), rsA2, 1000, "bank", crypto.EnvelopePayload{
-		SiteTag:  krA.Primary.SiteTag("only-a.example.com"),
+	_ = stA.UpsertProfile(krA, krA.Primary.LookupID("only-a.example.com\x00usera"), rsA2, 1000, "bank", crypto.EnvelopePayload{
+		SiteTag:  krA.Primary.ProfileTag("only-a.example.com"),
+		Target:   "only-a.example.com",
 		Username: "usera",
 		Note:     "from-A",
 	})
@@ -427,19 +451,22 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 	_ = crypto.RandomBytes(rsB1[:])
 	_ = crypto.RandomBytes(rsB2[:])
 	_ = crypto.RandomBytes(rsB3[:])
-	// Newer overlapping github.com (alice) on B + distinct github.com (bob) + multi-chunk site on B.
-	_ = stB.UpsertSite(krB, krB.Primary.LookupID("github.com\x00alice"), rsB1, 2000, "", crypto.EnvelopePayload{
-		SiteTag:  krB.Primary.SiteTag("github.com"),
+	// Newer overlapping github.com (alice) on B + distinct github.com (bob) + multi-chunk profile on B.
+	_ = stB.UpsertProfile(krB, krB.Primary.LookupID("github.com\x00alice"), rsB1, 2000, "", crypto.EnvelopePayload{
+		SiteTag:  krB.Primary.ProfileTag("github.com"),
+		Target:   "github.com",
 		Username: "alice",
 		Note:     "newer-on-B",
 	})
-	_ = stB.UpsertSite(krB, krB.Primary.LookupID("github.com\x00bob"), rsB2, 1500, "bank", crypto.EnvelopePayload{
-		SiteTag:  krB.Primary.SiteTag("github.com"),
+	_ = stB.UpsertProfile(krB, krB.Primary.LookupID("github.com\x00bob"), rsB2, 1500, "bank", crypto.EnvelopePayload{
+		SiteTag:  krB.Primary.ProfileTag("github.com"),
+		Target:   "github.com",
 		Username: "bob",
 		Note:     "bob-on-B",
 	})
-	_ = stB.UpsertSite(krB, krB.Primary.LookupID("big-b.example.com\x00big"), rsB3, 1500, "", crypto.EnvelopePayload{
-		SiteTag:  krB.Primary.SiteTag("big-b.example.com"),
+	_ = stB.UpsertProfile(krB, krB.Primary.LookupID("big-b.example.com\x00big"), rsB3, 1500, "", crypto.EnvelopePayload{
+		SiteTag:  krB.Primary.ProfileTag("big-b.example.com"),
+		Target:   "big-b.example.com",
 		Username: "big",
 		Note:     string(bigHex),
 	})
@@ -480,7 +507,7 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 	}
 
 	// github.com must show 2 deduplicated profiles: alice (newer-on-B with 1 duplicate ID) and bob (bob-on-B).
-	ghMatches := reloadedA.FindSitesByAddress(krMerged, "github.com")
+	ghMatches := reloadedA.FindProfiles(krMerged, "github.com")
 	if len(ghMatches) != 2 {
 		t.Fatalf("expected 2 deduplicated github.com profiles, got %d: %+v", len(ghMatches), ghMatches)
 	}
@@ -491,13 +518,13 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 		t.Fatalf("unexpected bob match: %+v", ghMatches[1])
 	}
 
-	// Multi-chunk site from B must reassemble cleanly after merge + chaff mutations.
-	bigMatches := reloadedA.FindSitesByAddress(krMerged, "big-b.example.com")
+	// Multi-chunk profile from B must reassemble cleanly after merge + chaff mutations.
+	bigMatches := reloadedA.FindProfiles(krMerged, "big-b.example.com")
 	if len(bigMatches) != 1 || bigMatches[0].Payload.Note != string(bigHex) {
-		t.Fatalf("multi-chunk site from B did not survive cross-salt merge (matches=%d)", len(bigMatches))
+		t.Fatalf("multi-chunk profile from B did not survive cross-salt merge (matches=%d)", len(bigMatches))
 	}
 
-	// CountRealRulesetRefs must count real sites across BOTH primary (only-a) and extra salt (bob).
+	// CountRealRulesetRefs must count real profiles across BOTH primary (only-a) and extra salt (bob).
 	if refs := reloadedA.CountRealRulesetRefs(krMerged, "bank"); refs != 2 {
 		t.Fatalf("expected 2 refs to 'bank' across primary+extra salt, got %d", refs)
 	}
@@ -525,10 +552,10 @@ func TestCrossSaltMergeDedupeContinuationAndTransitiveSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := stC.FindSitesByAddress(krC, "only-a.example.com"); len(got) != 1 || got[0].Payload.Note != "from-A" {
-		t.Fatalf("machine C missing site from A: %+v", got)
+	if got := stC.FindProfiles(krC, "only-a.example.com"); len(got) != 1 || got[0].Payload.Note != "from-A" {
+		t.Fatalf("machine C missing profile from A: %+v", got)
 	}
-	if got := stC.FindSitesByAddress(krC, "big-b.example.com"); len(got) != 1 || got[0].Payload.Note != string(bigHex) {
-		t.Fatalf("machine C missing multi-chunk site from B: matches=%d", len(got))
+	if got := stC.FindProfiles(krC, "big-b.example.com"); len(got) != 1 || got[0].Payload.Note != string(bigHex) {
+		t.Fatalf("machine C missing multi-chunk profile from B: matches=%d", len(got))
 	}
 }

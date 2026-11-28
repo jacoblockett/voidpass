@@ -28,7 +28,7 @@ type testPrompter struct {
 	multiCalls       []string
 	seedChangeChoice string
 	seedChangeFields []string
-	siteEditOut      ui.SitePromptInput
+	profileEditOut   ui.ProfilePromptInput
 }
 
 func (p *testPrompter) IsInteractive() bool { return p.interactive }
@@ -50,7 +50,7 @@ func (p *testPrompter) RootAction() (string, error) {
 	}
 	return "derive", nil
 }
-func (p *testPrompter) Address(string) (string, error)               { return "example.com", nil }
+func (p *testPrompter) Target(string) (string, error)               { return "example.com", nil }
 func (p *testPrompter) Input(string, func(string) error) (string, error) { return "", nil }
 func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
@@ -82,8 +82,8 @@ func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
 func (p *testPrompter) RulesetBuilder(string, *ruleset.Ruleset) (ruleset.Ruleset, error) {
 	return ruleset.DefaultRuleset(), nil
 }
-func (p *testPrompter) SiteEditor(string, ui.SitePromptInput, []string, string) (ui.SitePromptInput, error) {
-	return p.siteEditOut, nil
+func (p *testPrompter) ProfileEditor(string, ui.ProfilePromptInput, []string, string) (ui.ProfilePromptInput, error) {
+	return p.profileEditOut, nil
 }
 
 func newTestApp(t *testing.T, storePath, masterPW string, now time.Time) (*App, *bytes.Buffer, *bytes.Buffer, *string, *testPrompter) {
@@ -160,15 +160,15 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		t.Fatalf("unexpected expired behavior: out=%q err=%q", out4.String(), err4.String())
 	}
 
-	// 5. Update site with email, note (@file + append), recovery codes, and TOTP.
+	// 5. Update profile with email, note (@file + append), recovery codes, and TOTP.
 	// Adding an email when username is already set changes the combined (username, email) credential seed,
-	// so the password-change choice dialog triggers!
+	// so the password-change choice dialog triggers.
 	notePath := filepath.Join(dir, "note.txt")
 	_ = os.WriteFile(notePath, []byte("Studio A"), 0o600)
 	app5, _, _, copiedOld5, p5 := newTestApp(t, storePath, "hunter2-master", tExpired)
 	p5.seedChangeChoice = "continue"
 	if err := app5.Run([]string{
-		"update", "site", "example.com", "admin",
+		"update", "profile", "example.com", "admin",
 		"-m", "admin@example.com",
 		"-n", "@" + notePath,
 		"--append-note", "Room 42",
@@ -176,13 +176,13 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 		"--add-recovery", "CCCC-3333",
 		"-t", "JBSWY3DPEHPK3PXP",
 	}); err != nil {
-		t.Fatalf("update site failed: %v", err)
+		t.Fatalf("update profile failed: %v", err)
 	}
 	if len(p5.seedChangeFields) != 1 || p5.seedChangeFields[0] != "email" || *copiedOld5 != pwAdmin {
 		t.Fatalf("expected email seed change prompt copying old password, fields=%v copied=%q", p5.seedChangeFields, *copiedOld5)
 	}
 
-	// 6. Pull individual fields via root flags (even querying by email finds the username-seeded row!).
+	// 6. Pull individual fields via root flags (even querying by email finds the username-seeded row).
 	aU, _, _, copiedU, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aU.Run([]string{"example.com", "admin@example.com", "-u"}); err != nil || *copiedU != "admin" {
 		t.Fatalf("-u via email lookup failed: copied=%q err=%v", *copiedU, err)
@@ -208,7 +208,7 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	aDecline, _, _, _, pDecline := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pDecline.confirm = false
 	pDecline.savedPW = "LegacyPass!99"
-	errDecline := aDecline.Run([]string{"update", "site", "example.com", "admin", "--save-password"})
+	errDecline := aDecline.Run([]string{"update", "profile", "example.com", "admin", "--save-password"})
 	var notice *NoticeError
 	if !errors.As(errDecline, &notice) {
 		t.Fatalf("expected NoticeError when declining --save-password, got %v", errDecline)
@@ -217,7 +217,7 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	aSave, _, _, _, pSave := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pSave.confirm = true
 	pSave.savedPW = "LegacyPass!99"
-	if err := aSave.Run([]string{"update", "site", "example.com", "admin", "--save-password"}); err != nil {
+	if err := aSave.Run([]string{"update", "profile", "example.com", "admin", "--save-password"}); err != nil {
 		t.Fatalf("--save-password failed: %v", err)
 	}
 
@@ -237,60 +237,60 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	if pwRotated == "LegacyPass!99" || pwRotated == pwAdmin || len(pwRotated) != 12 {
 		t.Fatalf("expected fresh 12-char derived password after rotate, got %q", pwRotated)
 	}
-	if !strings.Contains(errRot.String(), "Password for site profile example.com [admin/admin@example.com] has been rotated.") {
+	if !strings.Contains(errRot.String(), "Password for profile example.com [admin/admin@example.com] has been rotated.") {
 		t.Fatalf("expected rotation confirmation notice, got %q", errRot.String())
 	}
 
-	// 8. Site-first multi-account discovery: create second account by email under example.com,
-	// then run `vp example.com` interactively -> prompts with account labels!
+	// 8. Multi-profile discovery: create second profile by email under example.com,
+	// then run `vp example.com` interactively -> prompts with profile labels.
 	aStudio2, _, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
-	if err := aStudio2.Run([]string{"create", "site", "example.com", "-m", "studio2@example.com", "-n", "Room 2"}); err != nil {
-		t.Fatalf("create second account failed: %v", err)
+	if err := aStudio2.Run([]string{"create", "profile", "example.com", "-m", "studio2@example.com", "-n", "Room 2"}); err != nil {
+		t.Fatalf("create second profile failed: %v", err)
 	}
 
 	aPick, outPick, _, _, pPick := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pPick.interactive = true
 	pPick.selectChoice = "studio2@example.com"
 	if err := aPick.Run([]string{"example.com", "-n", "-p"}); err != nil {
-		t.Fatalf("site-first account pick failed: %v", err)
+		t.Fatalf("multi-profile pick failed: %v", err)
 	}
 	if strings.TrimSpace(outPick.String()) != "Room 2" {
 		t.Fatalf("expected Room 2, got %q", outPick.String())
 	}
-	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple accounts exist for example.com") {
-		t.Fatalf("expected multi-account prompt, got calls: %v", pPick.selectCalls)
+	if len(pPick.selectCalls) != 1 || !strings.Contains(pPick.selectCalls[0], "Multiple profiles exist for example.com") {
+		t.Fatalf("expected multi-profile prompt, got calls: %v", pPick.selectCalls)
 	}
 
-	// 8b. Password derivation with multiple accounts also offers "Don't use an account".
+	// 8b. Password derivation with multiple profiles also offers "Don't use a stored profile".
 	aNoAcct, outNoAcct, _, _, pNoAcct := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pNoAcct.interactive = true
 	pNoAcct.selectChoice = unnamedStatelessChoice
 	if err := aNoAcct.Run([]string{"example.com", "-p"}); err != nil {
-		t.Fatalf("multi-account 'Don't use an account' derive failed: %v", err)
+		t.Fatalf("multi-profile 'Don't use a stored profile' derive failed: %v", err)
 	}
 	if strings.TrimSpace(outNoAcct.String()) != pwDefault {
 		t.Fatalf("expected stateless default password %q, got %q", pwDefault, strings.TrimSpace(outNoAcct.String()))
 	}
-	if len(pNoAcct.selectOptions) != 1 || pNoAcct.selectOptions[0][len(pNoAcct.selectOptions[0])-1] != "Don't use an account" {
-		t.Fatalf("expected 'Don't use an account' in multi-account options, got %v", pNoAcct.selectOptions)
+	if len(pNoAcct.selectOptions) != 1 || pNoAcct.selectOptions[0][len(pNoAcct.selectOptions[0])-1] != unnamedStatelessChoice {
+		t.Fatalf("expected %q in multi-profile options, got %v", unnamedStatelessChoice, pNoAcct.selectOptions)
 	}
 
-	// 9. Multi-select delete site removes all selected accounts in one operation (no parenthetical noise).
+	// 9. Multi-select delete profile removes all selected profiles in one operation.
 	aDelMulti, outDelMulti, _, _, pDelMulti := newTestApp(t, storePath, "hunter2-master", tExpired)
 	pDelMulti.interactive = true
 	pDelMulti.multiChoice = []string{"admin (admin@example.com)", "studio2@example.com"}
-	if err := aDelMulti.Run([]string{"rm", "site", "example.com"}); err != nil {
-		t.Fatalf("multi-select delete site failed: %v", err)
+	if err := aDelMulti.Run([]string{"rm", "profile", "example.com"}); err != nil {
+		t.Fatalf("multi-select delete profile failed: %v", err)
 	}
-	if len(pDelMulti.multiCalls) != 1 || !strings.Contains(outDelMulti.String(), "Deleted 2 site profiles for example.com.") || strings.Contains(outDelMulti.String(), "stateless") {
-		t.Fatalf("expected clean multi-select delete of 2 accounts, calls=%v out=%q", pDelMulti.multiCalls, outDelMulti.String())
+	if len(pDelMulti.multiCalls) != 1 || !strings.Contains(outDelMulti.String(), "Deleted 2 profiles for example.com.") || strings.Contains(outDelMulti.String(), "stateless") {
+		t.Fatalf("expected clean multi-select delete of 2 profiles, calls=%v out=%q", pDelMulti.multiCalls, outDelMulti.String())
 	}
 	aStatelessAgain, outAgain, _, _, _ := newTestApp(t, storePath, "hunter2-master", tExpired)
 	if err := aStatelessAgain.Run([]string{"example.com", "admin", "-p"}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(outAgain.String()) != pwAdmin {
-		t.Fatalf("after deleting account, expected stateless %q, got %q", pwAdmin, strings.TrimSpace(outAgain.String()))
+		t.Fatalf("after deleting profile, expected stateless %q, got %q", pwAdmin, strings.TrimSpace(outAgain.String()))
 	}
 
 	// 10. Esc exit in interactive root menu returns nil cleanly.
@@ -301,14 +301,169 @@ func TestEndToEndStatelessAccountsFieldPullsAndSavedPassword(t *testing.T) {
 	}
 }
 
+func TestUnifiedProfileTargetsDualLookupAndSubcommandPurity(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
+
+	// 1. Stateless plain profile names (case-insensitive, whitespace-collapsed) leave no store on disk.
+	a1, out1, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a1.Run([]string{"Steam", "-p"}); err != nil {
+		t.Fatalf("stateless plain name 'Steam' failed: %v", err)
+	}
+	pwSteam := strings.TrimSpace(out1.String())
+	if len(pwSteam) != 12 {
+		t.Fatalf("expected 12-char Steam password, got %q", pwSteam)
+	}
+	a2, out2, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a2.Run([]string{"  Home   Wi-Fi ", "-p"}); err != nil {
+		t.Fatalf("stateless multi-word name failed: %v", err)
+	}
+	a3, out3, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a3.Run([]string{"home wi-fi", "-p"}); err != nil {
+		t.Fatalf("stateless lowercase name failed: %v", err)
+	}
+	if strings.TrimSpace(out2.String()) != strings.TrimSpace(out3.String()) {
+		t.Fatalf("expected canonical plain names to match: %q vs %q", out2.String(), out3.String())
+	}
+	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		t.Fatalf("stateless plain profile name must not create store")
+	}
+
+	// 2. Subcommand purity: reserved top-level command names cannot be created as profile targets,
+	// while top-level subcommands remain pure.
+	for _, reserved := range []string{"store", "create", "import", "help", "version", "-bad"} {
+		aRes, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+		if err := aRes.Run([]string{"create", "profile", reserved, "-n", "nope"}); err == nil {
+			t.Fatalf("expected reserved/flag target %q to be rejected", reserved)
+		}
+	}
+	// Even with -- separator, reserved command names are rejected as targets.
+	aDash, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aDash.Run([]string{"--", "store", "-p"}); err == nil {
+		t.Fatalf("expected 'vp -- store' to reject reserved command name")
+	}
+
+	// 3. Create, read, update, rotate, and delete a URL-less profile with no extra username/email/name required.
+	aCreateWifi, outCW, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aCreateWifi.Run([]string{"create", "profile", "Home Wi-Fi", "-n", "living room router"}); err != nil {
+		t.Fatalf("create URL-less profile failed: %v", err)
+	}
+	if !strings.Contains(outCW.String(), "Created profile for home wi-fi.") {
+		t.Fatalf("unexpected create output: %q", outCW.String())
+	}
+	aGetWifi, outGW, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGetWifi.Run([]string{"get", "profile", "Home Wi-Fi"}); err != nil {
+		t.Fatalf("get URL-less profile failed: %v", err)
+	}
+	if !strings.Contains(outGW.String(), "Profile  home wi-fi\n") || !strings.Contains(outGW.String(), "Note     living room router\n") {
+		t.Fatalf("unexpected get URL-less profile output:\n%s", outGW.String())
+	}
+	aDelWifi, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aDelWifi.Run([]string{"delete", "profile", "Home Wi-Fi"}); err != nil {
+		t.Fatalf("delete URL-less profile failed: %v", err)
+	}
+
+	// 4. Dual lookup consistency: create bank.example.com with --name "Bank Personal" -u alice.
+	// Querying by URL ("bank.example.com") OR by encrypted Name ("Bank Personal") must derive the exact
+	// same password, and rotate/update/delete via Name must operate on the exact same row.
+	aBank, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aBank.Run([]string{"create", "profile", "bank.example.com", "--name", "Bank Personal", "-u", "alice", "-n", "v1"}); err != nil {
+		t.Fatalf("create bank profile failed: %v", err)
+	}
+
+	aByURL, outByURL, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aByURL.Run([]string{"bank.example.com", "-p"}); err != nil {
+		t.Fatalf("lookup by URL failed: %v", err)
+	}
+	pwByURL := strings.TrimSpace(outByURL.String())
+
+	aByName, outByName, _, _, pByName := newTestApp(t, storePath, "master-pw", now)
+	pByName.interactive = true
+	if err := aByName.Run([]string{"Bank Personal", "-p"}); err != nil {
+		t.Fatalf("lookup by Name failed: %v", err)
+	}
+	pwByName := strings.TrimSpace(outByName.String())
+	if pwByName != pwByURL {
+		t.Fatalf("lookup by Name derived %q, want same password as URL %q", pwByName, pwByURL)
+	}
+	if len(pByName.selectCalls) != 0 {
+		t.Fatalf("exact Name match should not prompt for stateless fallback, got %v", pByName.selectCalls)
+	}
+
+	// Rotate via encrypted Name updates the exact same row so URL lookup immediately sees the rotated password.
+	aRotName, outRotName, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aRotName.Run([]string{"Bank Personal", "--rotate", "-p"}); err != nil {
+		t.Fatalf("rotate by Name failed: %v", err)
+	}
+	pwRotated := strings.TrimSpace(outRotName.String())
+	if pwRotated == pwByURL {
+		t.Fatalf("expected rotated password to differ from %q", pwByURL)
+	}
+
+	aCheckURL, outCheckURL, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aCheckURL.Run([]string{"bank.example.com", "-p"}); err != nil {
+		t.Fatalf("URL lookup after Name rotate failed: %v", err)
+	}
+	if strings.TrimSpace(outCheckURL.String()) != pwRotated {
+		t.Fatalf("URL lookup after Name rotate got %q, want %q", strings.TrimSpace(outCheckURL.String()), pwRotated)
+	}
+
+	// Update via Name updates the same row (no duplicate orphaned row created).
+	aUpdName, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aUpdName.Run([]string{"update", "profile", "Bank Personal", "-n", "v2-via-name"}); err != nil {
+		t.Fatalf("update by Name failed: %v", err)
+	}
+	aNoteURL, outNoteURL, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aNoteURL.Run([]string{"bank.example.com", "-n", "-p"}); err != nil {
+		t.Fatalf("note lookup by URL failed: %v", err)
+	}
+	if strings.TrimSpace(outNoteURL.String()) != "v2-via-name" {
+		t.Fatalf("note = %q, want v2-via-name", strings.TrimSpace(outNoteURL.String()))
+	}
+
+	// Delete via Name removes the row so URL lookup reports not found.
+	aDelName, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aDelName.Run([]string{"delete", "profile", "Bank Personal"}); err != nil {
+		t.Fatalf("delete by Name failed: %v", err)
+	}
+	aGone, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	var notice *NoticeError
+	if err := aGone.Run([]string{"bank.example.com", "--info"}); !errors.As(err, &notice) {
+		t.Fatalf("expected bank.example.com to be gone after delete by Name, got %v", err)
+	}
+
+	// 5. Importing a URL-less named login from CSV works end-to-end and is queryable by profile name.
+	csvPath := filepath.Join(dir, "generic.csv")
+	csvData := "name,url,username,password,note\nHome Wi-Fi,,routeradmin,WifiSecret!42,closet\n"
+	if err := os.WriteFile(csvPath, []byte(csvData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aImp, outImp, _, _, pImp := newTestApp(t, storePath, "master-pw", now)
+	pImp.confirm = true
+	if err := aImp.Run([]string{"import", csvPath}); err != nil {
+		t.Fatalf("import URL-less CSV failed: %v", err)
+	}
+	if !strings.Contains(outImp.String(), "Imported 1 profile.") {
+		t.Fatalf("unexpected import summary: %q", outImp.String())
+	}
+	aWifiPW, outWifiPW, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aWifiPW.Run([]string{"Home Wi-Fi", "-p"}); err != nil {
+		t.Fatalf("query imported URL-less profile failed: %v", err)
+	}
+	if strings.TrimSpace(outWifiPW.String()) != "WifiSecret!42" {
+		t.Fatalf("imported Wi-Fi password = %q, want WifiSecret!42", strings.TrimSpace(outWifiPW.String()))
+	}
+}
+
 func TestSeedChangeChoicesOnUsernameEmailUpdate(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "store")
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
-	// Create site with email old@corp.com
+	// Create profile with email old@corp.com
 	a1, _, _, _, _ := newTestApp(t, storePath, "master", now)
-	if err := a1.Run([]string{"create", "site", "corp.example.com", "-m", "old@corp.com"}); err != nil {
+	if err := a1.Run([]string{"create", "profile", "corp.example.com", "-m", "old@corp.com"}); err != nil {
 		t.Fatal(err)
 	}
 	aOrig, outOrig, _, _, _ := newTestApp(t, storePath, "master", now)
@@ -320,7 +475,7 @@ func TestSeedChangeChoicesOnUsernameEmailUpdate(t *testing.T) {
 	// Case 1: Cancel leaves old email intact.
 	aCancel, _, _, _, pCancel := newTestApp(t, storePath, "master", now)
 	pCancel.seedChangeChoice = "cancel"
-	err := aCancel.Run([]string{"update", "site", "corp.example.com", "old@corp.com", "-m", "new@corp.com"})
+	err := aCancel.Run([]string{"update", "profile", "corp.example.com", "old@corp.com", "-m", "new@corp.com"})
 	var notice *NoticeError
 	if !errors.As(err, &notice) || len(pCancel.seedChangeFields) != 1 || pCancel.seedChangeFields[0] != "email" {
 		t.Fatalf("expected cancel NoticeError for email change, got err=%v fields=%v", err, pCancel.seedChangeFields)
@@ -329,7 +484,7 @@ func TestSeedChangeChoicesOnUsernameEmailUpdate(t *testing.T) {
 	// Case 2: Continue copies previous password to clipboard immediately and switches seed to new@corp.com.
 	aCont, _, _, copiedPrev, pCont := newTestApp(t, storePath, "master", now)
 	pCont.seedChangeChoice = "continue"
-	if err := aCont.Run([]string{"update", "site", "corp.example.com", "old@corp.com", "-m", "new@corp.com"}); err != nil {
+	if err := aCont.Run([]string{"update", "profile", "corp.example.com", "old@corp.com", "-m", "new@corp.com"}); err != nil {
 		t.Fatalf("continue seed change failed: %v", err)
 	}
 	if *copiedPrev != origPW {
@@ -345,10 +500,10 @@ func TestSeedChangeChoicesOnUsernameEmailUpdate(t *testing.T) {
 		t.Fatalf("expected new derived password after email seed change")
 	}
 
-	// Case 3: Save preserves current password as saved password when adding a username (which overtakes email as seed!).
+	// Case 3: Save preserves current password as saved password when adding a username.
 	aSaveChoice, _, _, _, pSaveChoice := newTestApp(t, storePath, "master", now)
 	pSaveChoice.seedChangeChoice = "save"
-	if err := aSaveChoice.Run([]string{"update", "site", "corp.example.com", "new@corp.com", "-u", "jsmith"}); err != nil {
+	if err := aSaveChoice.Run([]string{"update", "profile", "corp.example.com", "new@corp.com", "-u", "jsmith"}); err != nil {
 		t.Fatalf("save seed change failed: %v", err)
 	}
 	if len(pSaveChoice.seedChangeFields) != 1 || pSaveChoice.seedChangeFields[0] != "username" {
@@ -387,7 +542,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("ls rulesets failed: out=%q err=%v", out2.String(), err)
 	}
 
-	// Verify get ruleset uses aligned Name / Length / Charset preset / Same-char max / At least.
+	// Verify get ruleset uses aligned Name / Length / Charset / Same-char max / At least.
 	aGetRS, outGetRS, _, _, _ := newTestApp(t, storeA, "master", now)
 	if err := aGetRS.Run([]string{"get", "ruleset", "bank"}); err != nil {
 		t.Fatalf("get ruleset failed: %v", err)
@@ -401,34 +556,34 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("unexpected aligned get ruleset output:\n%s", rsOut)
 	}
 
-	// Verify --info on unknown site returns NoticeError (no stateless info block).
+	// Verify --info on unknown profile returns NoticeError (no stateless info block).
 	aNoInfo, _, _, _, _ := newTestApp(t, storeA, "master", now)
 	errNoInfo := aNoInfo.Run([]string{"unknown.example.com", "--info"})
 	var notice *NoticeError
 	if !errors.As(errNoInfo, &notice) {
-		t.Fatalf("expected NoticeError for --info on unstored site, got %v", errNoInfo)
+		t.Fatalf("expected NoticeError for --info on unstored profile, got %v", errNoInfo)
 	}
 
-	// Verify Name-only profile is allowed, Site line has no parenthetical, and Name does not affect password derivation.
+	// Verify Name-only profile is allowed, Profile line has no parenthetical, and Name does not affect password derivation.
 	a3, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a3.Run([]string{"create", "site", "mybank.example.com", "--name", "Primary", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
-		t.Fatalf("create site failed: %v", err)
+	if err := a3.Run([]string{"create", "profile", "mybank.example.com", "--name", "Primary", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
+		t.Fatalf("create profile failed: %v", err)
 	}
-	aGetSite, outGetSite, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := aGetSite.Run([]string{"get", "site", "mybank.example.com"}); err != nil {
-		t.Fatalf("get site failed: %v", err)
+	aGetProfile, outGetProfile, _, _, _ := newTestApp(t, storeA, "master", now)
+	if err := aGetProfile.Run([]string{"get", "profile", "mybank.example.com"}); err != nil {
+		t.Fatalf("get profile failed: %v", err)
 	}
-	siteOut := outGetSite.String()
-	if strings.Contains(siteOut, "Last rotated") ||
-		strings.Contains(siteOut, "mybank.example.com (") ||
-		!strings.Contains(siteOut, "Site            mybank.example.com\n") ||
-		!strings.Contains(siteOut, "Name            Primary\n") ||
-		!strings.Contains(siteOut, "Note            line one\n                line two") ||
-		!strings.Contains(siteOut, "Recovery codes  AAA-111\n                BBB-222") {
-		t.Fatalf("unexpected aligned site info output:\n%s", siteOut)
+	profileOut := outGetProfile.String()
+	if strings.Contains(profileOut, "Last rotated") ||
+		strings.Contains(profileOut, "mybank.example.com (") ||
+		!strings.Contains(profileOut, "Profile         mybank.example.com\n") ||
+		!strings.Contains(profileOut, "Name            Primary\n") ||
+		!strings.Contains(profileOut, "Note            line one\n                line two") ||
+		!strings.Contains(profileOut, "Recovery codes  AAA-111\n                BBB-222") {
+		t.Fatalf("unexpected aligned profile info output:\n%s", profileOut)
 	}
 
-	// Changing a site's ruleset triggers the password-change warning and copies the previous password.
+	// Changing a profile's ruleset triggers the password-change warning and copies the previous password.
 	aBeforeRS, outBeforeRS, _, _, _ := newTestApp(t, storeA, "master", now)
 	if err := aBeforeRS.Run([]string{"mybank.example.com", "-p"}); err != nil {
 		t.Fatal(err)
@@ -440,7 +595,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 
 	aChRS, _, _, copiedBeforeRS, pChRS := newTestApp(t, storeA, "master", now)
 	pChRS.seedChangeChoice = "cancel"
-	errChRS := aChRS.Run([]string{"update", "site", "mybank.example.com", "Primary", "--clear-ruleset"})
+	errChRS := aChRS.Run([]string{"update", "profile", "mybank.example.com", "Primary", "--clear-ruleset"})
 	if !errors.As(errChRS, &notice) || len(pChRS.seedChangeFields) != 1 || pChRS.seedChangeFields[0] != "ruleset" {
 		t.Fatalf("expected ruleset-change warning, got err=%v fields=%v", errChRS, pChRS.seedChangeFields)
 	}
@@ -448,11 +603,11 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 
 	// Verify two github.com profiles: (admin) and (admin + admin@example.com) coexist without conflict.
 	aGH1, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := aGH1.Run([]string{"create", "site", "github.com", "-u", "admin"}); err != nil {
+	if err := aGH1.Run([]string{"create", "profile", "github.com", "-u", "admin"}); err != nil {
 		t.Fatalf("create github admin failed: %v", err)
 	}
 	aGH2, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := aGH2.Run([]string{"create", "site", "github.com", "-u", "admin", "-m", "admin@example.com"}); err != nil {
+	if err := aGH2.Run([]string{"create", "profile", "github.com", "-u", "admin", "-m", "admin@example.com"}); err != nil {
 		t.Fatalf("create github admin+email should not conflict: %v", err)
 	}
 
@@ -469,7 +624,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("generated password %q is not purely alphanumeric", genPW)
 	}
 
-	// Verify subcommand --help prints full usage + Arguments + Flags with nil error (no "Pflag: help requested.").
+	// Verify subcommand --help prints full usage + Arguments + Flags with nil error.
 	aHelp, outHelp, errHelp, _, _ := newTestApp(t, storeA, "master", now)
 	if err := aHelp.Run([]string{"import", "--help"}); err != nil {
 		t.Fatalf("import --help returned error: %v", err)
@@ -565,24 +720,24 @@ func TestCrossSaltIndependentStoresImportAndLifecycle(t *testing.T) {
 	t1 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	t2 := t1.Add(2 * time.Hour)
 
-	// Device A independently creates its own store + profile.
+	// Device A independently creates its own store + profiles.
 	a1, _, _, _, _ := newTestApp(t, storeA, "master-pw", t1)
-	if err := a1.Run([]string{"create", "site", "alpha.example.com", "-u", "alice", "-n", "from-A"}); err != nil {
-		t.Fatalf("create site on A failed: %v", err)
+	if err := a1.Run([]string{"create", "profile", "alpha.example.com", "-u", "alice", "-n", "from-A"}); err != nil {
+		t.Fatalf("create profile on A failed: %v", err)
 	}
 	aDup, _, _, _, _ := newTestApp(t, storeA, "master-pw", t1)
-	if err := aDup.Run([]string{"create", "site", "shared.example.com", "-u", "sam", "-n", "old-A"}); err != nil {
-		t.Fatalf("create shared site on A failed: %v", err)
+	if err := aDup.Run([]string{"create", "profile", "shared.example.com", "-u", "sam", "-n", "old-A"}); err != nil {
+		t.Fatalf("create shared profile on A failed: %v", err)
 	}
 
-	// Device B independently creates its own store (different global_salt) + profiles + newer shared site.
+	// Device B independently creates its own store (different global_salt) + profiles + newer shared profile.
 	b1, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
-	if err := b1.Run([]string{"create", "site", "beta.example.com", "-u", "bob", "-n", "from-B"}); err != nil {
-		t.Fatalf("create site on B failed: %v", err)
+	if err := b1.Run([]string{"create", "profile", "beta.example.com", "-u", "bob", "-n", "from-B"}); err != nil {
+		t.Fatalf("create profile on B failed: %v", err)
 	}
 	bDup, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
-	if err := bDup.Run([]string{"create", "site", "shared.example.com", "-u", "sam", "-n", "newer-B"}); err != nil {
-		t.Fatalf("create shared site on B failed: %v", err)
+	if err := bDup.Run([]string{"create", "profile", "shared.example.com", "-u", "sam", "-n", "newer-B"}); err != nil {
+		t.Fatalf("create shared profile on B failed: %v", err)
 	}
 	bExp, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
 	if err := bExp.Run([]string{"export", expB}); err != nil {
@@ -616,16 +771,16 @@ func TestCrossSaltIndependentStoresImportAndLifecycle(t *testing.T) {
 		t.Fatalf("shared note = %q, want newer-B", strings.TrimSpace(outShared.String()))
 	}
 
-	// Wrong master password must NOT see imported beta profile!
+	// Wrong master password must NOT see imported beta profile.
 	aWrong, _, _, _, _ := newTestApp(t, storeA, "different-master", t2)
 	if err := aWrong.Run([]string{"beta.example.com", "-n", "-p"}); err == nil {
-		t.Fatalf("expected wrong master password to find no site profile for beta.example.com")
+		t.Fatalf("expected wrong master password to find no profile for beta.example.com")
 	}
 
 	// Updating imported beta profile must migrate cleanly without false self-collision.
 	aUpd, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
-	if err := aUpd.Run([]string{"update", "site", "beta.example.com", "-n", "updated-on-A"}); err != nil {
-		t.Fatalf("update imported beta site failed: %v", err)
+	if err := aUpd.Run([]string{"update", "profile", "beta.example.com", "-n", "updated-on-A"}); err != nil {
+		t.Fatalf("update imported beta profile failed: %v", err)
 	}
 	aGetB2, outGetB2, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
 	if err := aGetB2.Run([]string{"beta.example.com", "-n", "-p"}); err != nil {
@@ -635,10 +790,10 @@ func TestCrossSaltIndependentStoresImportAndLifecycle(t *testing.T) {
 		t.Fatalf("updated beta note = %q, want updated-on-A", strings.TrimSpace(outGetB2.String()))
 	}
 
-	// Deleting overlapping shared.example.com must chaff BOTH primary and extra-salt copies so old-A does not resurrect!
+	// Deleting overlapping shared.example.com must chaff BOTH primary and extra-salt copies so old-A does not resurrect.
 	aDel, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
-	if err := aDel.Run([]string{"delete", "site", "shared.example.com"}); err != nil {
-		t.Fatalf("delete shared site failed: %v", err)
+	if err := aDel.Run([]string{"delete", "profile", "shared.example.com"}); err != nil {
+		t.Fatalf("delete shared profile failed: %v", err)
 	}
 	aAfterDel, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
 	if err := aAfterDel.Run([]string{"shared.example.com", "-n", "-p"}); err == nil {
@@ -654,8 +809,8 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 
 	// Pre-create an existing VoidPass profile for github.com (alice@example.com) so we verify conflict handling.
 	aPre, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
-	if err := aPre.Run([]string{"create", "site", "github.com", "--name", "GitHub", "-m", "alice@example.com", "-n", "keep-me"}); err != nil {
-		t.Fatalf("create existing site failed: %v", err)
+	if err := aPre.Run([]string{"create", "profile", "github.com", "--name", "GitHub", "-m", "alice@example.com", "-n", "keep-me"}); err != nil {
+		t.Fatalf("create existing profile failed: %v", err)
 	}
 
 	bwCSV := "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
@@ -685,7 +840,7 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 		t.Fatalf("external import failed: %v", err)
 	}
 	failedPath := filepath.Join(dir, "vp_import_failed.csv")
-	if !strings.Contains(outImp.String(), "Imported 1 site profile. 2 items failed; see "+failedPath) {
+	if !strings.Contains(outImp.String(), "Imported 1 profile. 2 items failed; see "+failedPath) {
 		t.Fatalf("unexpected import output: %q", outImp.String())
 	}
 	if !strings.Contains(errImp.String(), "Delete the unencrypted export file") {
@@ -702,7 +857,7 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 		t.Fatalf("unexpected vp_import_failed.csv contents:\n%s", failedText)
 	}
 
-	// Verify Reddit returns legacy saved password, email, note + folder + custom field, and live TOTP!
+	// Verify Reddit returns legacy saved password, email, note + folder + custom field, and live TOTP.
 	aPw, outPw, _, _, _ := newTestApp(t, storePath, "master-pw", now)
 	if err := aPw.Run([]string{"reddit.com", "-p"}); err != nil {
 		t.Fatalf("lookup imported reddit failed: %v", err)
@@ -727,7 +882,7 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 		t.Fatalf("existing github note was overwritten: %q", strings.TrimSpace(outGH.String()))
 	}
 
-	// Rotating imported Reddit clears saved password and switches to derived password!
+	// Rotating imported Reddit clears saved password and switches to derived password.
 	aRot, outRot, _, _, _ := newTestApp(t, storePath, "master-pw", now)
 	if err := aRot.Run([]string{"reddit.com", "--rotate", "-p"}); err != nil {
 		t.Fatalf("rotate imported reddit failed: %v", err)
@@ -752,7 +907,7 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if !strings.Contains(errIm.String(), "Detected Imcrypt export.") {
 		t.Fatalf("expected Imcrypt detection message: %q", errIm.String())
 	}
-	if !strings.Contains(outIm.String(), "Imported 2 site profiles and 1 ruleset.") {
+	if !strings.Contains(outIm.String(), "Imported 2 profiles and 1 ruleset.") {
 		t.Fatalf("expected 2 profiles sharing 1 deduplicated ruleset, got %q", outIm.String())
 	}
 	// Verify the created ruleset name uses imcrypt-<5-char-id> (not a hostname).
@@ -764,10 +919,10 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if !strings.HasPrefix(rsName, "imcrypt-") || len(rsName) != len("imcrypt-")+5 || strings.Contains(rsName, "bank") {
 		t.Fatalf("expected imcrypt-<5-char-id> ruleset name, got %q", rsName)
 	}
-	// Rotating bank1.example.com must derive a 16-char password obeying the imported Imcrypt ruleset!
+	// Rotating bank1.example.com must derive a 16-char password obeying the imported Imcrypt ruleset.
 	aImRot, outImRot, _, _, _ := newTestApp(t, storePath, "master-pw", now)
 	if err := aImRot.Run([]string{"bank1.example.com", "--rotate", "-p"}); err != nil {
-		t.Fatalf("rotate imported imcrypt site failed: %v", err)
+		t.Fatalf("rotate imported imcrypt profile failed: %v", err)
 	}
 	rotPW := strings.TrimSpace(outImRot.String())
 	if len(rotPW) != 16 {

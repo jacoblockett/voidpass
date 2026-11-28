@@ -3,8 +3,8 @@
   "nodes": {
     "address-normalization": {
       "id": "address-normalization",
-      "title": "Address Normalization Pipeline",
-      "body": "Deterministic 5-step address normalizer in internal/normalize with strict host validation (valid domain with dot + TLD, IPv4/IPv6 via net.ParseIP, or localhost; rejects whitespace and bare words). Site profiles require at least one of Name, Username, or Email. CredentialSeed uses username and email only (combined when both set; Name is a display label only and NEVER enters password derivation). RowKey produces unique blind-index keys per (Name, Username, Email) tuple so profiles sharing a username with distinct emails or names never collide. ProfileLabel formats display hierarchy Name \u003e Username \u003e Email with supplementary identifiers comma-delimited in parentheses.",
+      "title": "Profile Target Normalization Pipeline",
+      "body": "Unified normalizer in internal/normalize. Target(raw) runs web URLs/valid hosts (domain with dot+TLD, IPv4/IPv6, localhost) through HostURL (strip scheme/default ports/www/query/fragment/trailing slash) and normalizes plain profile names (e.g. Steam, Home Wi-Fi) via CanonicalName (trim, collapse whitespace, lowercase). Rejects reserved top-level subcommands (create/get/list/ls/update/delete/rm/export/import/generate/gen/store/help/version) and leading '-' to keep subcommands pure. CredentialSeed uses username and email only (Name never enters password derivation). RowKey produces unique blind-index keys per (Name, Username, Email) tuple. DisplayLabel and RelayLabel suppress duplicate Name when CanonicalName(Name)==target.",
       "keywords": [
         "account",
         "address",
@@ -15,7 +15,10 @@
         "ip",
         "localhost",
         "normalization",
+        "profile",
         "profile-label",
+        "reserved-commands",
+        "unified-target",
         "url",
         "username"
       ],
@@ -23,12 +26,12 @@
         "docs/getting-started.md",
         "internal/normalize/normalize.go"
       ],
-      "updated_at": "2026-11-27T08:52:17Z"
+      "updated_at": "2026-11-28T05:36:52Z"
     },
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/*, internal/ui/{nav,picker,prompts,site_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals (never aborting on invalid quick-gen length, export path, import file, ruleset name, address, or TOTP). Terminology uses 'site profile' everywhere (no 'recipe'). Relay messages use normalize.RelayLabel: 'site profile \u003caddr\u003e (\u003cname\u003e) [\u003cuser\u003e/\u003cemail\u003e]' when backed by a profile, or '\u003caddr\u003e [\u003ccred\u003e]' when stateless. --rotate prints 'Password for \u003crelay\u003e has been rotated.' first before clipboard/output notices. Root vp --help opens with 'Learn more about each command by typing ...' and uses [profile|username|email] consistently; every subcommand has full Usage/Arguments/Flags via configureFlagSet and suppresses pflag.ErrHelp.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/{app,commands_derive,commands_profile,commands_ruleset,commands_transfer,commands_generate,helpers}.go, internal/ui/{nav,picker,prompts,profile_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals. Terminology uses 'profile' everywhere (vp create/get/update/delete profile, Manage profiles, no 'site' or 'recipe'). First arg \u003cprofile\u003e accepts URLs/hosts, plain names, or encrypted profile Name (dual lookup derives/updates/rotates under encrypted EnvelopePayload.Target so URL and Name lookups are 100% equivalent). Relay messages use normalize.RelayLabel: 'profile \u003ctarget\u003e (\u003cname\u003e) [\u003cuser\u003e/\u003cemail\u003e]' or '\u003ctarget\u003e [\u003ccred\u003e]'. --rotate prints 'Password for \u003crelay\u003e has been rotated.' first. Root vp --help uses vp \u003cprofile\u003e [name|username|email] and every subcommand exposes Usage/Arguments/Flags via configureFlagSet.",
       "keywords": [
         "account",
         "aligned-output",
@@ -37,6 +40,7 @@
         "colors",
         "commands",
         "del",
+        "dual-lookup",
         "esc",
         "field-getters",
         "generate",
@@ -48,6 +52,7 @@
         "multi-select",
         "no-em-dash",
         "picker",
+        "profile-editor",
         "quickgen",
         "ruleset-editor",
         "ruleset-warning",
@@ -67,7 +72,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-27T22:19:00Z"
+      "updated_at": "2026-11-28T05:36:52Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -172,7 +177,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "vp export [directory] writes ./vpstore in CWD (or \u003cdir\u003e/vpstore for extensionless paths, creating missing parent dirs via ensureParentDir; explicit filenames with extensions honored). No flags on export. vp import \u003cfile\u003e [--overwrite] auto-detects native VPDB backups (passwordless blind-merge, supports cross-salt stores via ExtraSalts trailer FlagHasExtraSalts=1\u003c\u003c1 and parallel Store.DeriveKeyring, prints 'Done.') and external exports via internal/extimport (ZIP: 1Password .1pux, Proton Pass ZIP, Dashlane ZIP; JSON: Bitwarden, Proton Pass, 1Password; Imcrypt CSV with record_type/websites_json/record_json + group mapping + ruleset conversion with canonical deduplication into named VoidPass rulesets + TTL-\u003eExpires; CSV: global case-insensitive header dictionary covering 10 managers/browsers + generic CSV). External imports strip URLs to host-only, ignore non-web app schemes when web URLs exist, validate strict email structure before promoting username-\u003eemail, exclude noisy internal metadata, append user extra fields as 'Header: value' to Note, display mission warning + retained fields confirmation, require master password, bulk upsert via UpsertSiteDeferredChaff, and write failed items to vp_import_failed.csv next to input. Unsupported files list all 13 supported formats alphabetically + GitHub issues link.",
+      "body": "vp export [directory] writes ./vpstore in CWD (or \u003cdir\u003e/vpstore for extensionless paths, creating missing parent dirs). vp import \u003cfile\u003e [--overwrite] auto-detects native VPDB backups (passwordless blind-merge, cross-salt ExtraSalts trailer FlagHasExtraSalts=1\u003c\u003c1, prints 'Done.') and 12 external formats via internal/extimport (1Password, Apple Passwords, Bitwarden, Chrome/Edge/Brave/Opera, Dashlane, Firefox, Generic CSV, Imcrypt CSV with rulesets named imcrypt-\u003c5char\u003e + TTL-\u003eExpires + archived logging, KeePass/KeePassXC, LastPass, NordPass, Proton Pass). External logins strip URLs to host-only and fall back to normalized Name as Entry.Target when URL-less or app-scheme-only (rejecting reserved command names). Displays 'Detected \u003csource\u003e export.' + concise disk-storage warning + 'Proceed?' prompt, bulk upserts via UpsertProfileDeferredChaff, and writes failures to vp_import_failed.csv.",
       "keywords": [
         "1password",
         "1pux",
@@ -211,12 +216,12 @@
         "internal/extimport/imcrypt.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-28T04:03:08Z"
+      "updated_at": "2026-11-28T05:36:53Z"
     },
     "project-overview": {
       "id": "project-overview",
       "title": "VoidPass Project Overview",
-      "body": "VoidPass (vp) is a cross-platform, semi-stateless CLI password manager in Go (github.com/jacoblockett/voidpass, MIT license). Core goals: (1) stateless deterministic password derivation by default, (2) zero passwords ever saved to disk with obfuscated opt-in local recipes, (3) rich rule-based generation via named site recipes, (4) Charmbracelet huh interactive prompts when arguments are omitted, (5) Argon2id KDF and XChaCha20-Poly1305 encryption, (6) optional encrypted notes/2FA recovery codes/TOTP seeds, (7) portable export/import.",
+      "body": "VoidPass (vp) is a cross-platform, semi-stateless CLI password manager in Go (github.com/jacoblockett/voidpass, MIT license). Core goals: (1) stateless deterministic password derivation by default from master password + profile name or normalized web address, (2) zero derived passwords saved to disk with obfuscated opt-in local profiles, (3) rich rule-based generation via named rulesets, (4) Charmbracelet huh interactive prompts when arguments are omitted, (5) Argon2id KDF and XChaCha20-Poly1305 encryption, (6) optional encrypted notes/2FA recovery codes/TOTP seeds, (7) portable export/import and external manager migration.",
       "keywords": [
         "go",
         "goals",
@@ -228,7 +233,7 @@
         "README.md",
         "AGENTS.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-28T05:36:53Z"
     },
     "release-pipeline": {
       "id": "release-pipeline",
@@ -283,7 +288,7 @@
     "ruleset-binding": {
       "id": "ruleset-binding",
       "title": "Named Ruleset Binding Model",
-      "body": "Named rulesets live in a separate store table/section and are bound to site rows by reference (ruleset name; chaff rows use plausible ruleset names). Updating a ruleset (`vp update ruleset`) warns and confirms when active sites reference it because modifying constraints changes derived passwords. Deleting a ruleset (`vp delete ruleset`) warns and aborts if referenced unless `--force` is passed, reverting affected sites to the built-in default ruleset.",
+      "body": "Named rulesets live in a separate store table/section and are bound to profile rows by reference (ruleset name; chaff rows use plausible ruleset names). Updating a ruleset (vp update ruleset) warns and confirms when active profiles reference it because modifying constraints changes derived passwords. Deleting a ruleset (vp delete ruleset) warns and aborts if referenced unless --force is passed, reverting affected profiles to the built-in default ruleset.",
       "keywords": [
         "binding",
         "delete",
@@ -295,7 +300,7 @@
         "docs/commands.md",
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-26T08:08:00Z"
+      "updated_at": "2026-11-28T05:36:53Z"
     },
     "ruleset-engine": {
       "id": "ruleset-engine",
@@ -321,8 +326,8 @@
     },
     "site-data-management": {
       "id": "site-data-management",
-      "title": "Site Data Management Commands \u0026 Flags",
-      "body": "Subcommands: vp create/get/update/delete site \u003caddress\u003e [identifier] (alias rm; master password always prompted masked). Flags: --name (display label only, never seeded), -r/--ruleset, -e/--expires, -u/--username (seeded), -m/--email (seeded), -n/--note (@file), -c/--recovery, -t/--totp, --save-password. At least one of --name, --username, or --email is required. Update-only cleanup flags: --clear-name, --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. Changing username, email, or bound ruleset on a derived site triggers SeedChangeChoice (save current password / continue \u0026 copy previous password / cancel). Delete site uses MultiSelect when multiple profiles exist.",
+      "title": "Profile Data Management Commands \u0026 Flags",
+      "body": "Subcommands: vp create/get/update/delete profile \u003cprofile\u003e [name|username|email] (alias rm; master password always prompted masked). Flags: --name (display/lookup label only, never seeded), -r/--ruleset, -e/--expires, -u/--username (seeded), -m/--email (seeded), -n/--note (@file), -c/--recovery, -t/--totp, --save-password. Profiles do not require extra --name/--username/--email when the target itself identifies them. Update-only cleanup flags: --clear-name, --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. Changing username, email, or bound ruleset triggers SeedChangeChoice. Delete profile uses MultiSelect when multiple profiles match.",
       "keywords": [
         "account",
         "chaff",
@@ -332,6 +337,7 @@
         "name",
         "non-destructive",
         "notes",
+        "profile",
         "recovery",
         "save-password",
         "seed-change",
@@ -342,12 +348,12 @@
       "refs": [
         "docs/commands.md"
       ],
-      "updated_at": "2026-11-27T08:52:18Z"
+      "updated_at": "2026-11-28T05:36:52Z"
     },
     "storage-obfuscation": {
       "id": "storage-obfuscation",
       "title": "Uniform Row Schema, Envelopes \u0026 Chaff Anti-Forensics",
-      "body": "Implemented in internal/crypto/crypto.go and internal/store/store.go. Self-contained extensionless flat binary VPDB v1 stored at ~/.voidpass/store (overridable via --store, VOIDPASS_STORE, VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header + JSON rulesets + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B ruleset name, 24B nonce, 1,040B XChaCha20-Poly1305 envelope with lookup_id AAD). Unlimited per-site storage via v1 framed envelopes (0x01 magic, backward compatible with legacy '{' JSON rows): payloads compress via flate when smaller and spill seamlessly across random-ID continuation rows linked by encrypted 32B NextID pointers inside the 1,024B padded envelopes. Continuation rows carry flagContinuation so FindSitesByAddress skips them while isRealRow protects them from MutateChaff; UpsertSite, ReplaceSiteKey, and DeleteSite chaff stale chains and ExportSelective includes full chains. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes.",
+      "body": "Implemented in internal/crypto/crypto.go and internal/store/store.go. Self-contained extensionless flat binary VPDB v1 at ~/.voidpass/store (overridable via --store, VOIDPASS_STORE, VOIDPASS_HOME), written atomically (tmp + 0600 + rename). 32B plaintext header + JSON rulesets + shuffled uniform 1,184-byte rows (32B lookup_id, 16B rot_salt, 8B rotated_at, 64B ruleset name, 24B nonce, 1,040B XChaCha20-Poly1305 envelope with lookup_id AAD). EnvelopePayload stores encrypted SiteTag (json st, ProfileTag HMAC preserving wire prefix voidpass:sitetag:) and encrypted Target (json tg) enabling dual lookup by URL ProfileTag or encrypted Name without plaintext on disk. Unlimited per-profile storage via v1 framed envelopes (0x01 magic, flate compression + encrypted 32B NextID continuation chunks). FindProfiles matches ProfileTag, legacy LookupID, and CanonicalName(Name). UpsertProfile, ReplaceProfileKey, and DeleteProfile chaff stale chains. Anti-forensics: 500 initial chaff rows, Poly1305-verified 5-10% chaff mutation on writes.",
       "keywords": [
         "aad",
         "anti-forensics",
@@ -372,7 +378,7 @@
         "internal/crypto/crypto.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T18:42:11Z"
+      "updated_at": "2026-11-28T05:36:53Z"
     }
   },
   "edges": [

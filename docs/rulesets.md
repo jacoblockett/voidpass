@@ -2,7 +2,7 @@
 
 [Back to User Guide](README.md)
 
-Rulesets are named password policies bound to sites by reference. Once bound, VoidPass applies the ruleset automatically whenever you look up that site.
+Rulesets are named password policies bound to profiles by reference. Once bound, VoidPass applies the ruleset automatically whenever you look up that profile.
 
 ## Character Set Presets
 
@@ -29,8 +29,8 @@ VoidPass validates that constraints do not conflict before saving.
 
 ## Updating & Deleting Referenced Rulesets
 
-- **Updating** a ruleset changes the derived password for every site bound to it. VoidPass warns and asks for confirmation if sites reference it (skip with `--force`).
-- **Deleting** a ruleset aborts if sites still reference it. Pass `--force` to delete it anyway and revert those sites to the built-in default ruleset.
+- **Updating** a ruleset changes the derived password for every profile bound to it. VoidPass warns and asks for confirmation if profiles reference it (skip with `--force`).
+- **Deleting** a ruleset aborts if profiles still reference it. Pass `--force` to delete it anyway and revert those profiles to the built-in default ruleset.
 
 ## Examples
 

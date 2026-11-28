@@ -17,7 +17,7 @@ import (
 
 const shortSavedPasswordWarning = "Not recommended. Stores a password on disk until rotated."
 
-func (a *App) promptSiteAddress(pos []string, question string) (string, string, error) {
+func (a *App) promptProfileTarget(pos []string, question string) (string, string, error) {
 	if len(pos) >= 1 {
 		acct := ""
 		if len(pos) >= 2 {
@@ -25,11 +25,11 @@ func (a *App) promptSiteAddress(pos []string, question string) (string, string, 
 		}
 		return pos[0], acct, nil
 	}
-	addr, err := a.Prompter.Address(question)
+	target, err := a.Prompter.Target(question)
 	if err != nil {
 		return "", "", err
 	}
-	return addr, "", nil
+	return target, "", nil
 }
 
 func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
@@ -39,7 +39,7 @@ func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
 		case 0:
 			a.setBackEnabled(allowBack)
 			printWarning(a.Stderr, shortSavedPasswordWarning)
-			ok, err := a.Prompter.Confirm("Store a fixed password on disk for this site?", shortSavedPasswordWarning)
+			ok, err := a.Prompter.Confirm("Store a fixed password on disk for this profile?", shortSavedPasswordWarning)
 			if err != nil {
 				return "", err
 			}
@@ -49,7 +49,7 @@ func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
 			step = 1
 		case 1:
 			a.setBackEnabled(true)
-			pw, err := a.Prompter.Secret("Enter the password to save for this site:", warnStyle.Render(shortSavedPasswordWarning))
+			pw, err := a.Prompter.Secret("Enter the password to save for this profile:", warnStyle.Render(shortSavedPasswordWarning))
 			if errors.Is(err, ui.ErrBack) {
 				step = 0
 				continue
@@ -59,8 +59,8 @@ func (a *App) promptSavedPasswordCLI(allowBack bool) (string, error) {
 	}
 }
 
-func (a *App) cmdCreateSite(args []string) error {
-	fs := pflag.NewFlagSet("create site", pflag.ContinueOnError)
+func (a *App) cmdCreateProfile(args []string) error {
+	fs := pflag.NewFlagSet("create profile", pflag.ContinueOnError)
 
 	var (
 		nameFlag     string
@@ -73,21 +73,21 @@ func (a *App) cmdCreateSite(args []string) error {
 		totpFlag     string
 		savePassword bool
 	)
-	fs.StringVar(&nameFlag, "name", "", "site profile name")
+	fs.StringVar(&nameFlag, "name", "", "profile label name")
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "rotation interval (e.g. 90d, 3mo)")
-	fs.StringVarP(&usernameFlag, "username", "u", "", "site username")
-	fs.StringVarP(&emailFlag, "email", "m", "", "site email address")
+	fs.StringVarP(&usernameFlag, "username", "u", "", "profile username")
+	fs.StringVarP(&emailFlag, "email", "m", "", "profile email address")
 	fs.StringVarP(&noteFlag, "note", "n", "", "encrypted note (prefix @path to read from file)")
 	fs.StringArrayVarP(&recoveryList, "recovery", "c", nil, "2FA recovery codes (comma-separated or repeatable)")
 	fs.StringVarP(&totpFlag, "totp", "t", "", "TOTP secret or otpauth:// URI")
-	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this profile")
 	a.configureFlagSet(
 		fs,
-		"vp create site <address> [username|email] [flags]",
-		"Create an encrypted local profile for a site.",
+		"vp create profile <profile> [username|email] [flags]",
+		"Create an encrypted local profile.",
 		[]argDoc{
-			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
+			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
 			{Name: "username|email", Desc: "Optional username or email to prefill."},
 		},
 	)
@@ -97,7 +97,7 @@ func (a *App) cmdCreateSite(args []string) error {
 	}
 
 	pos := fs.Args()
-	promptedAddr := len(pos) == 0
+	promptedTarget := len(pos) == 0
 
 	st, storePath, _, err := a.loadOrInitStore()
 	if err != nil {
@@ -111,10 +111,10 @@ func (a *App) cmdCreateSite(args []string) error {
 	interactiveStep1 := interactiveEditor || savePassword
 
 	var (
-		rawAddr        string
+		rawTarget      string
 		positionalAcct string
-		normAddr       string
-		editorState    ui.SitePromptInput
+		normTarget     string
+		editorState    ui.ProfilePromptInput
 		editorInited   bool
 		editorErr      string
 		payload        crypto.EnvelopePayload
@@ -126,12 +126,12 @@ func (a *App) cmdCreateSite(args []string) error {
 	)
 
 	step := 0
-	if !promptedAddr {
-		rawAddr = pos[0]
+	if !promptedTarget {
+		rawTarget = pos[0]
 		if len(pos) >= 2 {
 			positionalAcct = normalize.Account(pos[1])
 		}
-		normAddr, err = normalize.Address(rawAddr)
+		normTarget, err = normalize.Target(rawTarget)
 		if err != nil {
 			return err
 		}
@@ -142,11 +142,11 @@ func (a *App) cmdCreateSite(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawAddr, positionalAcct, err = a.promptSiteAddress(nil, "Which site would you like to create a profile for?")
+			rawTarget, positionalAcct, err = a.promptProfileTarget(nil, "Which profile would you like to create?")
 			if err != nil {
 				return err
 			}
-			normAddr, err = normalize.Address(rawAddr)
+			normTarget, err = normalize.Target(rawTarget)
 			if err != nil {
 				return err
 			}
@@ -170,18 +170,18 @@ func (a *App) cmdCreateSite(args []string) error {
 			boundRuleset = rulesetName
 			if interactiveEditor {
 				if !editorInited {
-					editorState = ui.SitePromptInput{
+					editorState = ui.ProfilePromptInput{
 						Name:     initName,
 						Username: initUser,
 						Email:    initEmail,
 					}
 					editorInited = true
 				}
-				a.setBackEnabled(a.backDepth > 0 || promptedAddr)
-				edited, err := a.Prompter.SiteEditor(normAddr, editorState, sortedRulesetNames(st), editorErr)
+				a.setBackEnabled(a.backDepth > 0 || promptedTarget)
+				edited, err := a.Prompter.ProfileEditor(normTarget, editorState, sortedRulesetNames(st), editorErr)
 				editorErr = ""
 				if errors.Is(err, ui.ErrBack) {
-					if promptedAddr {
+					if promptedTarget {
 						step = 0
 						continue
 					}
@@ -201,9 +201,6 @@ func (a *App) cmdCreateSite(args []string) error {
 				payload.RecoveryCodes = edited.RecoveryCodes
 				payload.TOTP = edited.TOTP
 			} else {
-				if initName == "" && initUser == "" && initEmail == "" {
-					return fmt.Errorf("at least one of --name, --username, or --email is required")
-				}
 				if rulesetName != "" {
 					if _, ok := st.Rulesets[rulesetName]; !ok {
 						return fmt.Errorf("ruleset %q not found", rulesetName)
@@ -234,9 +231,9 @@ func (a *App) cmdCreateSite(args []string) error {
 					payload.TOTP = strings.TrimSpace(totpFlag)
 				}
 				if savePassword {
-					savedPW, err := a.promptSavedPasswordCLI(a.backDepth > 0 || promptedAddr)
+					savedPW, err := a.promptSavedPasswordCLI(a.backDepth > 0 || promptedTarget)
 					if errors.Is(err, ui.ErrBack) {
-						if promptedAddr {
+						if promptedTarget {
 							step = 0
 							continue
 						}
@@ -251,14 +248,14 @@ func (a *App) cmdCreateSite(args []string) error {
 			step = 2
 
 		case 2:
-			a.setBackEnabled(a.backDepth > 0 || promptedAddr || interactiveStep1)
+			a.setBackEnabled(a.backDepth > 0 || promptedTarget || interactiveStep1)
 			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
 			if errors.Is(err, ui.ErrBack) {
 				if interactiveStep1 {
 					step = 1
 					continue
 				}
-				if promptedAddr {
+				if promptedTarget {
 					step = 0
 					continue
 				}
@@ -273,48 +270,49 @@ func (a *App) cmdCreateSite(args []string) error {
 				return err
 			}
 
-			rowKey := normalize.RowKey(normAddr, payload.Name, payload.Username, payload.Email)
+			rowKey := normalize.RowKey(normTarget, payload.Name, payload.Username, payload.Email)
 			lid = kr.Primary.LookupID(rowKey)
 			primary := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
-			label = normalize.DisplayLabel(normAddr, primary)
+			label = normalize.DisplayLabel(normTarget, primary)
 
 			if st.HasRowForKey(kr, rowKey) {
 				if interactiveEditor {
-					editorErr = fmt.Sprintf("A site profile for %s already exists.", label)
+					editorErr = fmt.Sprintf("A profile for %s already exists.", label)
 					step = 1
 					continue
 				}
-				return fmt.Errorf("a site profile for %s already exists", label)
+				return fmt.Errorf("a profile for %s already exists", label)
 			}
 			step = 3
 		}
 	}
 
-	payload.SiteTag = kr.Primary.SiteTag(normAddr)
+	payload.SiteTag = kr.Primary.ProfileTag(normTarget)
+	payload.Target = normTarget
 
 	var rotSalt [crypto.RotSaltSize]byte
 	if err := crypto.RandomBytes(rotSalt[:]); err != nil {
 		return err
 	}
-	if err := st.UpsertSite(kr, lid, rotSalt, a.now().Unix(), boundRuleset, payload); err != nil {
+	if err := st.UpsertProfile(kr, lid, rotSalt, a.now().Unix(), boundRuleset, payload); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Created site profile for %s.\n", label)
+	fmt.Fprintf(a.Stdout, "Created profile for %s.\n", label)
 	return nil
 }
 
-func (a *App) cmdGetSite(args []string) error {
-	fs := pflag.NewFlagSet("get site", pflag.ContinueOnError)
+func (a *App) cmdGetProfile(args []string) error {
+	fs := pflag.NewFlagSet("get profile", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp get site <address> [profile|username|email]",
-		"Display stored metadata for a site profile.",
+		"vp get profile <profile> [name|username|email]",
+		"Display stored metadata for a profile.",
 		[]argDoc{
-			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
+			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
+			{Name: "name|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {
@@ -322,12 +320,12 @@ func (a *App) cmdGetSite(args []string) error {
 	}
 
 	pos := fs.Args()
-	promptedAddr := len(pos) == 0
+	promptedTarget := len(pos) == 0
 
 	var (
-		rawAddr         string
+		rawTarget       string
 		explicitAccount string
-		normAddr        string
+		normTarget      string
 		st              *store.Store
 		exists          bool
 		kr              *store.Keyring
@@ -338,12 +336,12 @@ func (a *App) cmdGetSite(args []string) error {
 	)
 
 	step := 0
-	if !promptedAddr {
-		rawAddr = pos[0]
+	if !promptedTarget {
+		rawTarget = pos[0]
 		if len(pos) >= 2 {
 			explicitAccount = normalize.Account(pos[1])
 		}
-		normAddr, err = normalize.Address(rawAddr)
+		normTarget, err = normalize.Target(rawTarget)
 		if err != nil {
 			return err
 		}
@@ -354,11 +352,11 @@ func (a *App) cmdGetSite(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to inspect?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to inspect?")
 			if err != nil {
 				return err
 			}
-			normAddr, err = normalize.Address(rawAddr)
+			normTarget, err = normalize.Target(rawTarget)
 			if err != nil {
 				return err
 			}
@@ -370,12 +368,12 @@ func (a *App) cmdGetSite(args []string) error {
 				return err
 			}
 			if !exists {
-				return noticef("no site info stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+				return noticef("no profile info stored for %s", normalize.DisplayLabel(normTarget, explicitAccount))
 			}
-			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			a.setBackEnabled(a.backDepth > 0 || promptedTarget)
 			masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 			if errors.Is(err, ui.ErrBack) {
-				if promptedAddr {
+				if promptedTarget {
 					step = 0
 					continue
 				}
@@ -392,7 +390,7 @@ func (a *App) cmdGetSite(args []string) error {
 
 		case 2:
 			a.setBackEnabled(true)
-			_, _, row, payload, _, found, err = a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
+			_, _, row, payload, _, found, err = a.resolveProfileSelection(st, kr, normTarget, explicitAccount, false)
 			if errors.Is(err, ui.ErrBack) {
 				step = 1
 				continue
@@ -405,15 +403,15 @@ func (a *App) cmdGetSite(args []string) error {
 	}
 
 	if !found {
-		return noticef("no site info stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+		return noticef("no profile info stored for %s", normalize.DisplayLabel(normTarget, explicitAccount))
 	}
 
-	a.renderSiteInfo(normAddr, row, payload)
+	a.renderProfileInfo(effectiveProfileTarget(normTarget, payload), row, payload)
 	return nil
 }
 
-func (a *App) cmdUpdateSite(args []string) error {
-	fs := pflag.NewFlagSet("update site", pflag.ContinueOnError)
+func (a *App) cmdUpdateProfile(args []string) error {
+	fs := pflag.NewFlagSet("update profile", pflag.ContinueOnError)
 
 	var (
 		nameFlag           string
@@ -437,13 +435,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 		savePassword       bool
 		clearSavedPassword bool
 	)
-	fs.StringVar(&nameFlag, "name", "", "set site profile name")
-	fs.BoolVar(&clearName, "clear-name", false, "clear stored profile name")
+	fs.StringVar(&nameFlag, "name", "", "set profile label name")
+	fs.BoolVar(&clearName, "clear-name", false, "clear stored profile label name")
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "set rotation interval")
-	fs.StringVarP(&usernameFlag, "username", "u", "", "set site username")
+	fs.StringVarP(&usernameFlag, "username", "u", "", "set profile username")
 	fs.BoolVar(&clearUsername, "clear-username", false, "clear stored username")
-	fs.StringVarP(&emailFlag, "email", "m", "", "set site email address")
+	fs.StringVarP(&emailFlag, "email", "m", "", "set profile email address")
 	fs.BoolVar(&clearEmail, "clear-email", false, "clear stored email address")
 	fs.StringVarP(&noteFlag, "note", "n", "", "replace note (prefix @path to read from file)")
 	fs.StringVar(&appendNote, "append-note", "", "append text (or @path) to existing note")
@@ -455,15 +453,15 @@ func (a *App) cmdUpdateSite(args []string) error {
 	fs.BoolVar(&clearTOTP, "clear-totp", false, "clear stored TOTP secret")
 	fs.BoolVar(&clearRuleset, "clear-ruleset", false, "unbind custom ruleset (revert to default)")
 	fs.BoolVar(&clearExpires, "clear-expires", false, "clear expiration interval")
-	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this site")
+	fs.BoolVar(&savePassword, "save-password", false, "save an existing password for this profile")
 	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
 	a.configureFlagSet(
 		fs,
-		"vp update site <address> [profile|username|email] [flags]",
-		"Update fields on an existing site profile.",
+		"vp update profile <profile> [name|username|email] [flags]",
+		"Update fields on an existing profile.",
 		[]argDoc{
-			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
+			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
+			{Name: "name|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 
@@ -472,7 +470,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 	}
 
 	pos := fs.Args()
-	promptedAddr := len(pos) == 0
+	promptedTarget := len(pos) == 0
 
 	anyFlag := fs.Changed("name") || fs.Changed("clear-name") ||
 		fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
@@ -489,9 +487,10 @@ func (a *App) cmdUpdateSite(args []string) error {
 	}
 
 	var (
-		rawAddr         string
+		rawTarget       string
 		explicitAccount string
-		normAddr        string
+		normTarget      string
+		effectiveTarget string
 		masterPW        string
 		kr              *store.Keyring
 		oldCredSeed     string
@@ -506,7 +505,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 		payload         crypto.EnvelopePayload
 		found           bool
 		promptedAccount bool
-		editorState     ui.SitePromptInput
+		editorState     ui.ProfilePromptInput
 		editorInited    bool
 		editorErr       string
 		newCredSeed     string
@@ -515,12 +514,12 @@ func (a *App) cmdUpdateSite(args []string) error {
 	)
 
 	step := 0
-	if !promptedAddr {
-		rawAddr = pos[0]
+	if !promptedTarget {
+		rawTarget = pos[0]
 		if len(pos) >= 2 {
 			explicitAccount = normalize.Account(pos[1])
 		}
-		normAddr, err = normalize.Address(rawAddr)
+		normTarget, err = normalize.Target(rawTarget)
 		if err != nil {
 			return err
 		}
@@ -531,21 +530,21 @@ func (a *App) cmdUpdateSite(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to update?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to update?")
 			if err != nil {
 				return err
 			}
-			normAddr, err = normalize.Address(rawAddr)
+			normTarget, err = normalize.Target(rawTarget)
 			if err != nil {
 				return err
 			}
 			step = 1
 
 		case 1:
-			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			a.setBackEnabled(a.backDepth > 0 || promptedTarget)
 			masterPW, err = a.Prompter.MasterPassword("Enter your master password:")
 			if errors.Is(err, ui.ErrBack) {
-				if promptedAddr {
+				if promptedTarget {
 					step = 0
 					continue
 				}
@@ -571,12 +570,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 			promptedAccount = false
 			boundRuleset = ""
 			payload = crypto.EnvelopePayload{}
+			effectiveTarget = normTarget
 			if exists {
-				if explicitAccount == "" && len(st.FindSitesByAddress(kr, normAddr)) > 1 {
+				if explicitAccount == "" && len(st.FindProfiles(kr, normTarget)) > 1 {
 					promptedAccount = true
 				}
 				a.setBackEnabled(true)
-				oldCredSeed, oldPrimary, existingRow, oldPayload, dupIDs, found, err = a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
+				oldCredSeed, oldPrimary, existingRow, oldPayload, dupIDs, found, err = a.resolveProfileSelection(st, kr, normTarget, explicitAccount, false)
 				if errors.Is(err, ui.ErrBack) {
 					step = 1
 					continue
@@ -589,7 +589,8 @@ func (a *App) cmdUpdateSite(args []string) error {
 					rotatedAt = existingRow.RotatedAt
 					boundRuleset = existingRow.Ruleset
 					payload = oldPayload
-					oldRowKey = normalize.RowKey(normAddr, oldPayload.Name, oldPayload.Username, oldPayload.Email)
+					effectiveTarget = effectiveProfileTarget(normTarget, oldPayload)
+					oldRowKey = normalize.RowKey(effectiveTarget, oldPayload.Name, oldPayload.Username, oldPayload.Email)
 				}
 			}
 			if !found {
@@ -612,7 +613,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 		case 3:
 			if interactiveEditor {
 				if !editorInited {
-					editorState = ui.SitePromptInput{
+					editorState = ui.ProfilePromptInput{
 						Name:          payload.Name,
 						Ruleset:       boundRuleset,
 						Expires:       payload.Expires,
@@ -626,7 +627,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 					editorInited = true
 				}
 				a.setBackEnabled(true)
-				edited, err := a.Prompter.SiteEditor(normalize.DisplayLabel(normAddr, oldPrimary), editorState, sortedRulesetNames(st), editorErr)
+				edited, err := a.Prompter.ProfileEditor(normalize.DisplayLabel(effectiveTarget, oldPrimary), editorState, sortedRulesetNames(st), editorErr)
 				editorErr = ""
 				if errors.Is(err, ui.ErrBack) {
 					if promptedAccount {
@@ -756,36 +757,32 @@ func (a *App) cmdUpdateSite(args []string) error {
 				}
 			}
 
-			if normalize.Account(payload.Name) == "" && normalize.Account(payload.Username) == "" && normalize.Account(payload.Email) == "" {
-				return fmt.Errorf("at least one of name, username, or email must be set")
-			}
-
 			newCredSeed = normalize.CredentialSeed(payload.Username, payload.Email)
-			rowKey := normalize.RowKey(normAddr, payload.Name, payload.Username, payload.Email)
+			rowKey := normalize.RowKey(effectiveTarget, payload.Name, payload.Username, payload.Email)
 			newLID = kr.Primary.LookupID(rowKey)
 			newPrimary := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
-			label = normalize.DisplayLabel(normAddr, newPrimary)
+			label = normalize.DisplayLabel(effectiveTarget, newPrimary)
 
-			// Prevent silently overwriting a different existing profile on the same site.
+			// Prevent silently overwriting a different existing profile.
 			if found && existingRow != nil && oldRowKey != rowKey {
 				if st.HasRowForKey(kr, rowKey) {
 					if interactiveEditor {
-						editorErr = fmt.Sprintf("A site profile for %s already exists.", label)
+						editorErr = fmt.Sprintf("A profile for %s already exists.", label)
 						continue
 					}
-					return fmt.Errorf("a site profile for %s already exists", label)
+					return fmt.Errorf("a profile for %s already exists", label)
 				}
 			}
 			step = 4
 
 		case 4:
-			// Guard: if updating an existing derived site changes ANYTHING that can
-			// affect password generation (credentials or bound ruleset), warn first.
+			// Guard: if updating an existing derived profile changes ANYTHING that
+			// can affect password generation (credentials or bound ruleset), warn first.
 			credChanged := oldCredSeed != newCredSeed
 			rulesetChanged := existingRow != nil && existingRow.Ruleset != boundRuleset
 			if found && oldPayload.SavedPassword == "" && payload.SavedPassword == "" && (credChanged || rulesetChanged) {
 				changedSummary := changedGenerationSummary(oldPayload, payload, existingRow.Ruleset, boundRuleset)
-				currentPW, err := a.derivePasswordForRow(st, masterPW, normAddr, oldCredSeed, "", existingRow, oldPayload, true)
+				currentPW, err := a.derivePasswordForRow(st, masterPW, effectiveTarget, oldCredSeed, "", existingRow, oldPayload, true)
 				if err != nil {
 					return err
 				}
@@ -820,24 +817,25 @@ func (a *App) cmdUpdateSite(args []string) error {
 		}
 	}
 
-	payload.SiteTag = kr.Primary.SiteTag(normAddr)
+	payload.SiteTag = kr.Primary.ProfileTag(effectiveTarget)
+	payload.Target = effectiveTarget
 
 	if err := st.ChaffDuplicates(kr, dupIDs); err != nil {
 		return err
 	}
 	if found && existingRow != nil && existingRow.LookupID != newLID {
-		if err := st.ReplaceSiteKey(kr, existingRow.LookupID, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+		if err := st.ReplaceProfileKey(kr, existingRow.LookupID, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 			return err
 		}
 	} else {
-		if err := st.UpsertSite(kr, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+		if err := st.UpsertProfile(kr, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 			return err
 		}
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Stdout, "Updated site profile for %s.\n", label)
+	fmt.Fprintf(a.Stdout, "Updated profile for %s.\n", label)
 	return nil
 }
 
@@ -854,7 +852,7 @@ func changedGenerationSummary(oldP, newP crypto.EnvelopePayload, oldRS, newRS st
 	}
 	switch len(parts) {
 	case 0:
-		return "site settings"
+		return "profile settings"
 	case 1:
 		return parts[0]
 	case 2:
@@ -864,15 +862,15 @@ func changedGenerationSummary(oldP, newP crypto.EnvelopePayload, oldRS, newRS st
 	}
 }
 
-func (a *App) cmdDeleteSite(args []string) error {
-	fs := pflag.NewFlagSet("delete site", pflag.ContinueOnError)
+func (a *App) cmdDeleteProfile(args []string) error {
+	fs := pflag.NewFlagSet("delete profile", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp delete site <address> [profile|username|email]",
-		"Delete one or more local site profiles and overwrite their rows with chaff.",
+		"vp delete profile <profile> [name|username|email]",
+		"Delete one or more local profiles and overwrite their rows with chaff.",
 		[]argDoc{
-			{Name: "address", Desc: "Site domain, URL, IP address, or localhost."},
-			{Name: "profile|username|email", Desc: "Optional profile name, username, or email."},
+			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
+			{Name: "name|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {
@@ -880,12 +878,12 @@ func (a *App) cmdDeleteSite(args []string) error {
 	}
 
 	pos := fs.Args()
-	promptedAddr := len(pos) == 0
+	promptedTarget := len(pos) == 0
 
 	var (
-		rawAddr         string
+		rawTarget       string
 		explicitAccount string
-		normAddr        string
+		normTarget      string
 		st              *store.Store
 		storePath       string
 		exists          bool
@@ -901,12 +899,12 @@ func (a *App) cmdDeleteSite(args []string) error {
 	var targets []deleteTarget
 
 	step := 0
-	if !promptedAddr {
-		rawAddr = pos[0]
+	if !promptedTarget {
+		rawTarget = pos[0]
 		if len(pos) >= 2 {
 			explicitAccount = normalize.Account(pos[1])
 		}
-		normAddr, err = normalize.Address(rawAddr)
+		normTarget, err = normalize.Target(rawTarget)
 		if err != nil {
 			return err
 		}
@@ -917,11 +915,11 @@ func (a *App) cmdDeleteSite(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawAddr, explicitAccount, err = a.promptSiteAddress(nil, "Which site would you like to delete?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to delete?")
 			if err != nil {
 				return err
 			}
-			normAddr, err = normalize.Address(rawAddr)
+			normTarget, err = normalize.Target(rawTarget)
 			if err != nil {
 				return err
 			}
@@ -933,12 +931,12 @@ func (a *App) cmdDeleteSite(args []string) error {
 				return err
 			}
 			if !exists {
-				return noticef("no site info stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+				return noticef("no profile info stored for %s", normalize.DisplayLabel(normTarget, explicitAccount))
 			}
-			a.setBackEnabled(a.backDepth > 0 || promptedAddr)
+			a.setBackEnabled(a.backDepth > 0 || promptedTarget)
 			masterPW, err := a.Prompter.MasterPassword("Enter your master password:")
 			if errors.Is(err, ui.ErrBack) {
-				if promptedAddr {
+				if promptedTarget {
 					step = 0
 					continue
 				}
@@ -956,7 +954,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 		case 2:
 			targets = nil
 			if explicitAccount != "" {
-				_, primary, row, _, dups, found, err := a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
+				_, primary, row, p, dups, found, err := a.resolveProfileSelection(st, kr, normTarget, explicitAccount, false)
 				if errors.Is(err, ui.ErrBack) {
 					step = 1
 					continue
@@ -965,20 +963,20 @@ func (a *App) cmdDeleteSite(args []string) error {
 					return err
 				}
 				if !found {
-					return noticef("no site info stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
+					return noticef("no profile info stored for %s", normalize.DisplayLabel(normTarget, explicitAccount))
 				}
 				targets = append(targets, deleteTarget{
 					lid:    row.LookupID,
 					dupIDs: dups,
-					label:  normalize.DisplayLabel(normAddr, primary),
+					label:  normalize.DisplayLabel(effectiveProfileTarget(normTarget, p), primary),
 				})
 				step = 3
 				continue
 			}
 
-			matches := st.FindSitesByAddress(kr, normAddr)
+			matches := st.FindProfiles(kr, normTarget)
 			if len(matches) == 0 {
-				return noticef("no site info stored for %s", normAddr)
+				return noticef("no profile info stored for %s", normTarget)
 			}
 			if len(matches) == 1 {
 				m := matches[0]
@@ -986,31 +984,32 @@ func (a *App) cmdDeleteSite(args []string) error {
 				targets = append(targets, deleteTarget{
 					lid:    m.Row.LookupID,
 					dupIDs: m.DuplicateIDs,
-					label:  normalize.DisplayLabel(normAddr, primary),
+					label:  normalize.DisplayLabel(effectiveProfileTarget(normTarget, m.Payload), primary),
 				})
 				step = 3
 				continue
 			}
 
+			multiTarget := matchesSpanMultipleTargets(matches, normTarget)
 			if !a.Prompter.IsInteractive() {
 				names := make([]string, len(matches))
 				for i, m := range matches {
-					names[i] = normalize.ProfileLabel(m.Payload.Name, m.Payload.Username, m.Payload.Email)
+					names[i] = formatMatchOption(m, normTarget, multiTarget)
 				}
-				return noticef("multiple accounts exist for %s (%s); specify a username or email on the command line", normAddr, strings.Join(names, ", "))
+				return noticef("multiple profiles exist for %s (%s); specify a name, username, or email on the command line", normTarget, strings.Join(names, ", "))
 			}
 
 			options := make([]string, 0, len(matches))
-			byOption := make(map[string]store.SiteMatch, len(matches))
+			byOption := make(map[string]store.ProfileMatch, len(matches))
 			for _, m := range matches {
-				opt := normalize.ProfileLabel(m.Payload.Name, m.Payload.Username, m.Payload.Email)
+				opt := formatMatchOption(m, normTarget, multiTarget)
 				options = append(options, opt)
 				byOption[opt] = m
 			}
 
 			a.setBackEnabled(true)
 			selected, err := a.Prompter.MultiSelect(
-				fmt.Sprintf("Multiple accounts exist for %s. Select which accounts to delete:", normAddr),
+				fmt.Sprintf("Multiple profiles exist for %s. Select which profiles to delete:", normTarget),
 				options,
 			)
 			if errors.Is(err, ui.ErrBack) {
@@ -1021,7 +1020,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 				return err
 			}
 			if len(selected) == 0 {
-				return noticef("no accounts selected for deletion")
+				return noticef("no profiles selected for deletion")
 			}
 			for _, opt := range selected {
 				m := byOption[opt]
@@ -1029,7 +1028,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 				targets = append(targets, deleteTarget{
 					lid:    m.Row.LookupID,
 					dupIDs: m.DuplicateIDs,
-					label:  normalize.DisplayLabel(normAddr, primary),
+					label:  normalize.DisplayLabel(effectiveProfileTarget(normTarget, m.Payload), primary),
 				})
 			}
 			step = 3
@@ -1038,7 +1037,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 
 	deletedCount := 0
 	for _, tgt := range targets {
-		deleted, err := st.DeleteSite(kr, tgt.lid)
+		deleted, err := st.DeleteProfile(kr, tgt.lid)
 		if err != nil {
 			return err
 		}
@@ -1050,15 +1049,15 @@ func (a *App) cmdDeleteSite(args []string) error {
 		}
 	}
 	if deletedCount == 0 {
-		return noticef("no site info stored for %s", normAddr)
+		return noticef("no profile info stored for %s", normTarget)
 	}
 	if err := st.Save(storePath); err != nil {
 		return err
 	}
 	if deletedCount == 1 {
-		fmt.Fprintf(a.Stdout, "Deleted site profile for %s.\n", targets[0].label)
+		fmt.Fprintf(a.Stdout, "Deleted profile for %s.\n", targets[0].label)
 	} else {
-		fmt.Fprintf(a.Stdout, "Deleted %d site profiles for %s.\n", deletedCount, normAddr)
+		fmt.Fprintf(a.Stdout, "Deleted %d profiles for %s.\n", deletedCount, normTarget)
 	}
 	return nil
 }

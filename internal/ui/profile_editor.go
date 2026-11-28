@@ -7,7 +7,7 @@ import (
 	"github.com/jacoblockett/voidpass/internal/duration"
 )
 
-func buildSiteMenuItems(state SitePromptInput, rulesetNames []string) []menuItem {
+func buildProfileMenuItems(state ProfilePromptInput, rulesetNames []string) []menuItem {
 	items := make([]menuItem, 0, 11)
 
 	items = append(items,
@@ -52,7 +52,7 @@ func buildSiteMenuItems(state SitePromptInput, rulesetNames []string) []menuItem
 	return items
 }
 
-func runSiteMenu(siteLabel string, state SitePromptInput, rulesetNames []string, startKey string, allowBack bool, errMsg string) (selected, cleared string, err error) {
-	title := fmt.Sprintf("Select a field to edit for %s:", siteLabel)
-	return runPicker(title, buildSiteMenuItems(state, rulesetNames), startKey, "edit", allowBack, errMsg)
+func runProfileMenu(profileLabel string, state ProfilePromptInput, rulesetNames []string, startKey string, allowBack bool, errMsg string) (selected, cleared string, err error) {
+	title := fmt.Sprintf("Select a field to edit for %s:", profileLabel)
+	return runPicker(title, buildProfileMenuItems(state, rulesetNames), startKey, "edit", allowBack, errMsg)
 }

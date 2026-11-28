@@ -251,13 +251,13 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 	batchSeen := make(map[string]bool, len(parsed.Entries))
 
 	for _, e := range parsed.Entries {
-		rowKey := normalize.RowKey(e.Address, e.Name, e.Username, e.Email)
+		rowKey := normalize.RowKey(e.Target, e.Name, e.Username, e.Email)
 		existsInStore := st.HasRowForKey(kr, rowKey)
 		existsInBatch := batchSeen[rowKey]
 
 		if (existsInStore || existsInBatch) && !overwrite {
 			failed = append(failed, extimport.FailedEntry{
-				URL:      e.Address,
+				URL:      e.Target,
 				Username: e.Username,
 				Email:    e.Email,
 				Password: e.SavedPassword,
@@ -267,9 +267,13 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		}
 
 		if existsInStore && overwrite {
-			for _, m := range st.FindSitesByAddress(kr, e.Address) {
-				if normalize.RowKey(e.Address, m.Payload.Name, m.Payload.Username, m.Payload.Email) == rowKey {
-					if _, err := st.DeleteSite(kr, m.Row.LookupID); err != nil {
+			for _, m := range st.FindProfiles(kr, e.Target) {
+				mt := m.Payload.Target
+				if mt == "" {
+					mt = e.Target
+				}
+				if normalize.RowKey(mt, m.Payload.Name, m.Payload.Username, m.Payload.Email) == rowKey {
+					if _, err := st.DeleteProfile(kr, m.Row.LookupID); err != nil {
 						return err
 					}
 					if err := st.ChaffDuplicates(kr, m.DuplicateIDs); err != nil {
@@ -303,7 +307,8 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 
 		lid := kr.Primary.LookupID(rowKey)
 		payload := crypto.EnvelopePayload{
-			SiteTag:       kr.Primary.SiteTag(e.Address),
+			SiteTag:       kr.Primary.ProfileTag(e.Target),
+			Target:        e.Target,
 			Expires:       e.Expires,
 			Name:          e.Name,
 			Username:      e.Username,
@@ -312,7 +317,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 			Note:          e.Note,
 			TOTP:          e.TOTP,
 		}
-		if err := st.UpsertSiteDeferredChaff(kr, lid, rotSalt, nowUnix, boundRuleset, payload); err != nil {
+		if err := st.UpsertProfileDeferredChaff(kr, lid, rotSalt, nowUnix, boundRuleset, payload); err != nil {
 			return err
 		}
 		batchSeen[rowKey] = true
@@ -328,7 +333,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		}
 	}
 
-	summary := fmt.Sprintf("Imported %d %s", imported, pluralize(imported, "site profile", "site profiles"))
+	summary := fmt.Sprintf("Imported %d %s", imported, pluralize(imported, "profile", "profiles"))
 	if rulesetsCreated > 0 {
 		summary += fmt.Sprintf(" and %d %s", rulesetsCreated, pluralize(rulesetsCreated, "ruleset", "rulesets"))
 	}

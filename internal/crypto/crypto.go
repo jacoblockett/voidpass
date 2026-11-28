@@ -66,24 +66,24 @@ func DeriveStatelessMasterKey(masterPassword string) []byte {
 }
 
 // DerivePasswordSeed derives a 32-byte deterministic seed for password generation
-// from the stateless root key, normalized site address, optional rotation salt
+// from the stateless root key, normalized profile target, optional rotation salt
 // (nil when unrotated), and canonical ruleset representation.
-func DerivePasswordSeed(masterPassword, normalizedAddress string, rotSalt []byte, canonicalRuleset string) ([]byte, error) {
+func DerivePasswordSeed(masterPassword, normalizedTarget string, rotSalt []byte, canonicalRuleset string) ([]byte, error) {
 	root := DeriveStatelessMasterKey(masterPassword)
-	return DerivePasswordSeedFromRoot(root, normalizedAddress, rotSalt, canonicalRuleset)
+	return DerivePasswordSeedFromRoot(root, normalizedTarget, rotSalt, canonicalRuleset)
 }
 
 // DerivePasswordSeedFromRoot avoids rerunning Argon2id when the stateless root
 // key is already derived in memory.
-func DerivePasswordSeedFromRoot(statelessRoot []byte, normalizedAddress string, rotSalt []byte, canonicalRuleset string) ([]byte, error) {
+func DerivePasswordSeedFromRoot(statelessRoot []byte, normalizedTarget string, rotSalt []byte, canonicalRuleset string) ([]byte, error) {
 	kDerive, err := hkdf.Key(sha256.New, statelessRoot, nil, "voidpass:derive", 32)
 	if err != nil {
 		return nil, fmt.Errorf("hkdf derive key: %w", err)
 	}
-	info := "voidpass:site:" + normalizedAddress + "\x00" + canonicalRuleset
+	info := "voidpass:site:" + normalizedTarget + "\x00" + canonicalRuleset
 	seed, err := hkdf.Key(sha256.New, kDerive, rotSalt, info, 32)
 	if err != nil {
-		return nil, fmt.Errorf("hkdf site seed: %w", err)
+		return nil, fmt.Errorf("hkdf profile seed: %w", err)
 	}
 	return seed, nil
 }
@@ -137,20 +137,21 @@ func (k *StoreKeys) RowKey(lookupID [LookupIDSize]byte) [32]byte {
 	return out
 }
 
-// SiteTag computes a one-way 128-bit keyed tag for normalizedAddress stored
-// inside encrypted envelopes so site-first profile discovery works without
-// storing site addresses or correlating rows on disk.
-func (k *StoreKeys) SiteTag(normalizedAddress string) string {
+// ProfileTag computes a one-way 128-bit keyed tag for normalizedTarget stored
+// inside encrypted envelopes so profile discovery works without storing
+// plaintext indices or correlating rows on disk.
+func (k *StoreKeys) ProfileTag(normalizedTarget string) string {
 	mac := hmac.New(sha256.New, k.KLookup[:])
 	mac.Write([]byte("voidpass:sitetag:"))
-	mac.Write([]byte(normalizedAddress))
+	mac.Write([]byte(normalizedTarget))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
-// EnvelopePayload holds optional encrypted per-site data stored inside each
-// row's fixed 1,040-byte envelope. Plaintext site addresses are never stored.
+// EnvelopePayload holds optional encrypted per-profile data stored inside each
+// row's fixed 1,040-byte XChaCha20-Poly1305 envelope.
 type EnvelopePayload struct {
 	SiteTag       string   `json:"st,omitempty"`
+	Target        string   `json:"tg,omitempty"`
 	Rotated       bool     `json:"r,omitempty"`
 	Expires       string   `json:"e,omitempty"`
 	Name          string   `json:"nm,omitempty"`

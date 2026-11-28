@@ -35,7 +35,10 @@ func TestParseCSVFormatsAndRules(t *testing.T) {
 	chromeCSV := "\xEF\xBB\xBFname,url,username,password,note\n" +
 		"GitHub,https://www.github.com/login?return_to=%2F,alice@example.com,  secret pass  ,my note\n" +
 		"Weird,https://example.org/auth/signin,not@anemail,pw2,\n" +
-		"BadApp,androidapp://com.spotify.music,user@example.com,pw3,\n"
+		"Spotify,androidapp://com.spotify.music,user@example.com,pw3,\n" +
+		",androidapp://com.unnamed.app,user@example.com,pw4,\n" +
+		"Home Wi-Fi,,,wifi-pass,living room\n" +
+		"store,,user@example.com,pw5,\n"
 
 	res, err := Parse([]byte(chromeCSV))
 	if err != nil {
@@ -44,21 +47,31 @@ func TestParseCSVFormatsAndRules(t *testing.T) {
 	if res.Source != "Chrome / Edge / Brave / Opera" {
 		t.Fatalf("source = %q, want Chrome / Edge / Brave / Opera", res.Source)
 	}
-	if len(res.Entries) != 2 || len(res.Failed) != 1 {
-		t.Fatalf("got %d entries, %d failed (want 2, 1)", len(res.Entries), len(res.Failed))
+	if len(res.Entries) != 4 || len(res.Failed) != 2 {
+		t.Fatalf("got %d entries, %d failed (want 4, 2): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
 	}
-	if res.Entries[0].Address != "github.com" || res.Entries[0].Email != "alice@example.com" || res.Entries[0].Username != "" {
+	if res.Entries[0].Target != "github.com" || res.Entries[0].Email != "alice@example.com" || res.Entries[0].Username != "" {
 		t.Fatalf("entry 0 mismatch: %+v", res.Entries[0])
 	}
 	if res.Entries[0].SavedPassword != "  secret pass  " {
 		t.Fatalf("password whitespace must be preserved verbatim, got %q", res.Entries[0].SavedPassword)
 	}
 	// "not@anemail" has no TLD dot, so it must stay in Username rather than moving to Email!
-	if res.Entries[1].Address != "example.org" || res.Entries[1].Username != "not@anemail" || res.Entries[1].Email != "" {
+	if res.Entries[1].Target != "example.org" || res.Entries[1].Username != "not@anemail" || res.Entries[1].Email != "" {
 		t.Fatalf("entry 1 strict email check failed: %+v", res.Entries[1])
 	}
+	// Named androidapp-only login imports under normalized Name ("spotify"), and URL-less "Home Wi-Fi" imports under "home wi-fi".
+	if res.Entries[2].Target != "spotify" || res.Entries[2].Name != "Spotify" {
+		t.Fatalf("entry 2 androidapp fallback to Name failed: %+v", res.Entries[2])
+	}
+	if res.Entries[3].Target != "home wi-fi" || res.Entries[3].Name != "Home Wi-Fi" || res.Entries[3].SavedPassword != "wifi-pass" {
+		t.Fatalf("entry 3 URL-less named login failed: %+v", res.Entries[3])
+	}
 	if res.Failed[0].Reason != "Unsupported URI scheme" {
-		t.Fatalf("androidapp failure reason = %q, want Unsupported URI scheme", res.Failed[0].Reason)
+		t.Fatalf("unnamed androidapp failure reason = %q, want Unsupported URI scheme", res.Failed[0].Reason)
+	}
+	if res.Failed[1].Reason != "Profile name conflicts with reserved command" {
+		t.Fatalf("reserved name failure reason = %q, want Profile name conflicts with reserved command", res.Failed[1].Reason)
 	}
 
 	// 2. Firefox CSV: noisy metadata (guid, httpRealm, formActionOrigin, timestamps) must NOT pollute Note.
@@ -108,7 +121,7 @@ func TestParseCSVFormatsAndRules(t *testing.T) {
 	if lpRes.Source != "LastPass" || len(lpRes.Entries) != 1 || len(lpRes.Failed) != 1 {
 		t.Fatalf("unexpected LastPass result: %+v", lpRes)
 	}
-	if lpRes.Entries[0].Address != "bank.example.com:8443" || lpRes.Entries[0].Note != "my extra\ngrouping: Finance" {
+	if lpRes.Entries[0].Target != "bank.example.com:8443" || lpRes.Entries[0].Note != "my extra\ngrouping: Finance" {
 		t.Fatalf("LastPass entry mismatch: %+v", lpRes.Entries[0])
 	}
 	if lpRes.Failed[0].Reason != "Not a login item" {
@@ -154,8 +167,8 @@ func TestParseBitwardenProtonAnd1PasswordJSONAndZIP(t *testing.T) {
 	if bwRes.Source != "Bitwarden" || len(bwRes.Entries) != 2 || len(bwRes.Failed) != 1 {
 		t.Fatalf("unexpected Bitwarden result: entries=%d failed=%d", len(bwRes.Entries), len(bwRes.Failed))
 	}
-	if bwRes.Entries[0].Address != "github.com" || bwRes.Entries[1].Address != "gist.github.com" {
-		t.Fatalf("expected deduplicated hosts github.com and gist.github.com, got %q and %q", bwRes.Entries[0].Address, bwRes.Entries[1].Address)
+	if bwRes.Entries[0].Target != "github.com" || bwRes.Entries[1].Target != "gist.github.com" {
+		t.Fatalf("expected deduplicated hosts github.com and gist.github.com, got %q and %q", bwRes.Entries[0].Target, bwRes.Entries[1].Target)
 	}
 	if bwRes.Entries[0].Note != "main dev\nFolder: Dev\nPIN: 9999" {
 		t.Fatalf("Bitwarden note = %q", bwRes.Entries[0].Note)
@@ -207,7 +220,7 @@ func TestParseBitwardenProtonAnd1PasswordJSONAndZIP(t *testing.T) {
 	if puxRes.Source != "1Password" || len(puxRes.Entries) != 1 {
 		t.Fatalf("unexpected 1Password result: %+v", puxRes)
 	}
-	if puxRes.Entries[0].Address != "console.aws.amazon.com" || puxRes.Entries[0].Email != "ops@company.com" || puxRes.Entries[0].TOTP != "JBSWY3DPEHPK3PXP" {
+	if puxRes.Entries[0].Target != "console.aws.amazon.com" || puxRes.Entries[0].Email != "ops@company.com" || puxRes.Entries[0].TOTP != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("1Password entry mismatch: %+v", puxRes.Entries[0])
 	}
 	if !strings.Contains(puxRes.Entries[0].Note, "Account ID: 123456789012") || !strings.Contains(puxRes.Entries[0].Note, "Tags: cloud, prod") {
@@ -243,7 +256,7 @@ func TestParseBitwardenProtonAnd1PasswordJSONAndZIP(t *testing.T) {
 	if protonRes.Source != "Proton Pass" || len(protonRes.Entries) != 1 {
 		t.Fatalf("unexpected Proton Pass ZIP result: %+v", protonRes)
 	}
-	if protonRes.Entries[0].Address != "app.fastmail.com" || protonRes.Entries[0].Email != "me@fastmail.com" || protonRes.Entries[0].Username != "meuser" {
+	if protonRes.Entries[0].Target != "app.fastmail.com" || protonRes.Entries[0].Email != "me@fastmail.com" || protonRes.Entries[0].Username != "meuser" {
 		t.Fatalf("Proton Pass ZIP entry mismatch: %+v", protonRes.Entries[0])
 	}
 
@@ -255,7 +268,7 @@ func TestParseBitwardenProtonAnd1PasswordJSONAndZIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse Dashlane ZIP failed: %v", err)
 	}
-	if dashRes.Source != "Dashlane" || len(dashRes.Entries) != 1 || dashRes.Entries[0].Address != "dashboard.stripe.com" {
+	if dashRes.Source != "Dashlane" || len(dashRes.Entries) != 1 || dashRes.Entries[0].Target != "dashboard.stripe.com" {
 		t.Fatalf("unexpected Dashlane ZIP result: %+v", dashRes)
 	}
 }
@@ -335,9 +348,9 @@ func TestParseImcryptCSV(t *testing.T) {
 	if len(res.Entries) != 4 || len(res.Failed) != 2 {
 		t.Fatalf("got %d entries, %d failed (want 4, 2): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
 	}
-	if res.Entries[0].Address != "bank.example.com" || res.Entries[1].Address != "auth.bank.example.com" ||
-		res.Entries[2].Address != "opt.example.com" || res.Entries[3].Address != "def.example.com" {
-		t.Fatalf("unexpected addresses: %+v", res.Entries)
+	if res.Entries[0].Target != "bank.example.com" || res.Entries[1].Target != "auth.bank.example.com" ||
+		res.Entries[2].Target != "opt.example.com" || res.Entries[3].Target != "def.example.com" {
+		t.Fatalf("unexpected targets: %+v", res.Entries)
 	}
 	if res.Entries[2].Ruleset != nil {
 		t.Fatalf("optional Imcrypt ruleset must not produce a VoidPass ruleset, got %+v", res.Entries[2].Ruleset)
@@ -375,7 +388,7 @@ func TestUnsupportedFormatErrorAndFailedCSV(t *testing.T) {
 
 	dir := t.TempDir()
 	outPath, err := WriteFailedCSV(dir, []FailedEntry{
-		{URL: "bad", Username: "u", Email: "e@x.com", Password: "p", Reason: "Missing or invalid site address"},
+		{URL: "bad", Username: "u", Email: "e@x.com", Password: "p", Reason: "Missing or invalid profile name"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +401,7 @@ func TestUnsupportedFormatErrorAndFailedCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(bytes.NewReader(raw)).ReadAll()
-	if err != nil || len(rows) != 2 || rows[0][4] != "vpFailedReason" || rows[1][4] != "Missing or invalid site address" {
+	if err != nil || len(rows) != 2 || rows[0][4] != "vpFailedReason" || rows[1][4] != "Missing or invalid profile name" {
 		t.Fatalf("unexpected failed CSV rows: %+v err=%v", rows, err)
 	}
 }

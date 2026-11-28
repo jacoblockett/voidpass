@@ -2,18 +2,18 @@
 
 VoidPass is a cross-platform, semi-stateless command-line password manager written in Go.
 
-It derives passwords on the fly from your master password, site address, and optional username or email without saving derived passwords to disk. When a site needs custom rules, rotation, expiration reminders, or stored account details (profile name, username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local site profile in `~/.voidpass/store`.
+It derives passwords on the fly from your master password, profile name (a web address or plain name like `Steam` or `"Home Wi-Fi"`), and optional username or email without saving derived passwords to disk. When a profile needs custom rules, rotation, expiration reminders, or stored account details (name label, username, email, notes, 2FA recovery codes, TOTP, or an optional legacy password), VoidPass stores an obfuscated local profile in `~/.voidpass/store`.
 
 ## Features
 
 - **Stateless by default:** Recover passwords anywhere with just your master password and zero files.
 - **No passwords on disk:** Derived passwords are never stored.
-- **Multiple profiles per site:** Differentiate multiple accounts on the same site using case-sensitive usernames/emails seeded into password derivation, plus optional profile labels.
+- **Flexible profiles:** Use web addresses (auto-normalized from full browser URLs) or plain names (`Steam`, `"Home Wi-Fi"`), differentiate multiple accounts with case-sensitive usernames or emails, and query stored profiles by either their address or encrypted name.
 - **Custom rulesets:** Reusable rules for exact length, character sets, per-charset repetition caps, and minimum/maximum character counts.
 - **Quick password generator:** Run `vp generate` for a fast random alphanumeric password without a master password or store.
-- **Optional encrypted site data:** Store profile names, usernames, emails, notes, 2FA recovery codes, and TOTP seeds with unlimited per-site storage.
+- **Optional encrypted profile data:** Store names, usernames, emails, notes, 2FA recovery codes, and TOTP seeds with unlimited per-profile storage.
 - **Interactive terminal UI:** Run bare `vp` or omit required arguments for guided prompts.
-- **Portable export and merge:** Export your store and merge cleanly across devices.
+- **Portable export and merge:** Export your store and merge cleanly across devices, or import from major password managers.
 
 ## Install
 
@@ -74,7 +74,8 @@ Derive a password (VoidPass always prompts for your master password with hidden 
 
 ```bash
 vp example.com
-vp example.com admin          # specify a site profile name, username, or email
+vp "Home Wi-Fi"
+vp example.com admin          # specify a profile name, username, or email
 vp example.com admin -p       # print to stdout instead of only copying
 ```
 
@@ -91,14 +92,14 @@ vp example.com admin --rotate
 vp example.com admin --expires 90d
 ```
 
-Create a custom ruleset and bind it to a site (applied automatically on future lookups):
+Create a custom ruleset and bind it to a profile (applied automatically on future lookups):
 
 ```bash
 vp create ruleset bank -l 16 -c alnum-symbols -a 1:upper -a 1:numeric -s 2:alnum-symbols
-vp create site bank.example.com -r bank -u jsmith -m j@example.com
+vp create profile bank.example.com --name "Bank Personal" -r bank -u jsmith -m j@example.com
 ```
 
-Pull individual site fields, a live TOTP code, or all metadata:
+Pull individual profile fields, a live TOTP code, or all metadata:
 
 ```bash
 vp example.com admin -u       # username

@@ -2,8 +2,8 @@ package normalize
 
 import "testing"
 
-func TestAddress(t *testing.T) {
-	tests := []struct {
+func TestTargetAndHostURL(t *testing.T) {
+	urlTests := []struct {
 		in   string
 		want string
 	}{
@@ -24,19 +24,45 @@ func TestAddress(t *testing.T) {
 		{"https://192.168.1.1:8443/admin/", "192.168.1.1:8443/admin"},
 	}
 
-	for _, tc := range tests {
-		got, err := Address(tc.in)
+	for _, tc := range urlTests {
+		got, err := Target(tc.in)
 		if err != nil {
-			t.Fatalf("Address(%q) unexpected error: %v", tc.in, err)
+			t.Fatalf("Target(%q) unexpected error: %v", tc.in, err)
 		}
 		if got != tc.want {
-			t.Fatalf("Address(%q) = %q, want %q", tc.in, got, tc.want)
+			t.Fatalf("Target(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		gotHost, err := HostURL(tc.in)
+		if err != nil || gotHost != tc.want {
+			t.Fatalf("HostURL(%q) = (%q, %v), want %q", tc.in, gotHost, err, tc.want)
 		}
 	}
 
-	for _, bad := range []string{"", "   ", "https://", "https://www.", "hello", "not a site", "example.123", "bad..example.com", "-bad.com"} {
-		if got, err := Address(bad); err == nil {
-			t.Fatalf("Address(%q) expected error, got %q", bad, got)
+	nameTests := []struct {
+		in   string
+		want string
+	}{
+		{"Steam", "steam"},
+		{"  Home   Wi-Fi  ", "home wi-fi"},
+		{"Chase Bank", "chase bank"},
+		{"macbook-login", "macbook-login"},
+	}
+	for _, tc := range nameTests {
+		got, err := Target(tc.in)
+		if err != nil {
+			t.Fatalf("Target(%q) unexpected error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("Target(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if _, err := HostURL(tc.in); err == nil {
+			t.Fatalf("HostURL(%q) expected error for non-URL name", tc.in)
+		}
+	}
+
+	for _, bad := range []string{"", "   ", "https://", "https://www.", "-flag", "create", "STORE", "import", "ls", "rm", "gen", "help", "version"} {
+		if got, err := Target(bad); err == nil {
+			t.Fatalf("Target(%q) expected error, got %q", bad, got)
 		}
 	}
 }
@@ -86,26 +112,30 @@ func TestCredentialSeedProfileLabelAndRowKey(t *testing.T) {
 		t.Fatalf("ProfileLabel = %q", got)
 	}
 
-	// RelayLabel formats with and without site profile data.
+	// RelayLabel formats with and without stored profile data (and suppresses duplicate name).
 	relayCases := []struct {
 		got  string
 		want string
 	}{
 		{
 			RelayLabel("github.com", true, "company", "johns", "josm@company.com", ""),
-			"site profile github.com (company) [johns/josm@company.com]",
+			"profile github.com (company) [johns/josm@company.com]",
 		},
 		{
 			RelayLabel("github.com", true, "", "johns", "josm@company.com", ""),
-			"site profile github.com [johns/josm@company.com]",
+			"profile github.com [johns/josm@company.com]",
 		},
 		{
 			RelayLabel("github.com", true, "company", "", "josm@company.com", ""),
-			"site profile github.com (company) [josm@company.com]",
+			"profile github.com (company) [josm@company.com]",
 		},
 		{
 			RelayLabel("github.com", true, "company", "", "", ""),
-			"site profile github.com (company)",
+			"profile github.com (company)",
+		},
+		{
+			RelayLabel("steam", true, "Steam", "gamer", "", ""),
+			"profile steam [gamer]",
 		},
 		{
 			RelayLabel("github.com", false, "", "", "", "johns"),

@@ -21,7 +21,7 @@ func TestStatelessSeedDeterminismAndDomainSeparation(t *testing.T) {
 
 	sDiffSite, _ := DerivePasswordSeed("correct-horse", "gitlab.com", nil, `{"l":12}`)
 	if bytes.Equal(s1, sDiffSite) {
-		t.Fatalf("different sites must yield different seeds")
+		t.Fatalf("different profiles must yield different seeds")
 	}
 
 	rotSalt := []byte("0123456789abcdef")

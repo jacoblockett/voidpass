@@ -4,9 +4,9 @@
 
 **VoidPass** (`vp`) is a cross-platform, semi-stateless CLI password manager written in Go.
 
-- **Core model:** Derives passwords deterministically from a master password and normalized site address without ever storing derived passwords on disk.
-- **Opt-in local state:** Stores obfuscated per-site recipes (rotation salts, named ruleset bindings, and fixed-size encrypted envelopes for expiration intervals, notes, 2FA recovery codes, and TOTP seeds) using Argon2id, HKDF-SHA256, XChaCha20-Poly1305, blind indexing, and chaff rows.
-- **Rulesets:** Named, reusable constraint profiles (exact length, charsets, per-char repetition caps, at-least/at-most constraints) inspired by the archived Imcrypt project and bound to sites by reference.
+- **Core model:** Derives passwords deterministically from a master password and normalized profile name or web address without ever storing derived passwords on disk.
+- **Opt-in local state:** Stores obfuscated per-profile entries (rotation salts, named ruleset bindings, and fixed-size encrypted envelopes for expiration intervals, notes, 2FA recovery codes, and TOTP seeds) using Argon2id, HKDF-SHA256, XChaCha20-Poly1305, blind indexing, and chaff rows.
+- **Rulesets:** Named, reusable constraint profiles (exact length, charsets, per-char repetition caps, at-least/at-most constraints) inspired by the archived Imcrypt project and bound to profiles by reference.
 - **UX:** Charmbracelet `huh` interactive prompts take over whenever a required CLI argument is omitted or bare `vp` is invoked.
 - **Git workflow:** Work directly on `main` unless instructed otherwise, commit clean verified changes, and push with plain `git push`.
 
@@ -61,4 +61,4 @@ go -C .agk run . delete my-topic
 - Pass `-db <path>` before the subcommand to target an alternate graph file (defaults to `.agk/graph.json`).
 - Run `.agk` unit tests with `go -C .agk test ./...`.
 - **Query before assuming:** Start unfamiliar tasks by running `list`, `keywords`, or `query <terms> -depth 1`.
-- **Keep entries terse and factual:** Record confirmed architecture decisions, invariants, and specs—never secrets or transient chatter. Update existing nodes instead of creating duplicates.
+- **Keep entries terse and factual:** Record confirmed architecture decisions, invariants, and specs, never secrets or transient chatter. Update existing nodes instead of creating duplicates.

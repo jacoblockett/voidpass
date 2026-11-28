@@ -174,8 +174,8 @@ func (a *App) runInteractiveHome() error {
 			err = a.runInteractiveQuickGen()
 		case "totp":
 			err = a.runInteractiveDerive(true)
-		case "site":
-			err = a.runInteractiveSiteMenu()
+		case "profile":
+			err = a.runInteractiveProfileMenu()
 		case "ruleset":
 			err = a.runInteractiveRulesetMenu()
 		case "store":
@@ -194,17 +194,17 @@ func (a *App) runInteractiveHome() error {
 }
 
 func (a *App) runInteractiveDerive(totpOnly bool) error {
-	question := "Which site would you like to generate a password for?"
+	question := "Which profile would you like to generate a password for?"
 	if totpOnly {
-		question = "Which site would you like to generate a TOTP code for?"
+		question = "Which profile would you like to generate a TOTP code for?"
 	}
 	for {
 		a.setBackEnabled(a.backDepth > 0)
-		rawAddr, err := a.Prompter.Address(question)
+		rawTarget, err := a.Prompter.Target(question)
 		if err != nil {
 			return err
 		}
-		args := []string{rawAddr}
+		args := []string{rawTarget}
 		if totpOnly {
 			args = append(args, "--totp")
 		}
@@ -218,28 +218,28 @@ func (a *App) runInteractiveDerive(totpOnly bool) error {
 	}
 }
 
-func (a *App) runInteractiveSiteMenu() error {
+func (a *App) runInteractiveProfileMenu() error {
 	for {
 		a.setBackEnabled(a.backDepth > 0)
-		choice, err := a.Prompter.Select("What would you like to do with sites?", []string{
-			"Create site",
-			"Inspect site",
-			"Update site",
-			"Delete site",
+		choice, err := a.Prompter.Select("What would you like to do with profiles?", []string{
+			"Create profile",
+			"Inspect profile",
+			"Update profile",
+			"Delete profile",
 		})
 		if err != nil {
 			return err
 		}
 		pop := a.pushBackDepth()
 		switch choice {
-		case "Create site":
-			err = a.cmdCreateSite(nil)
-		case "Inspect site":
-			err = a.cmdGetSite(nil)
-		case "Update site":
-			err = a.cmdUpdateSite(nil)
-		case "Delete site":
-			err = a.cmdDeleteSite(nil)
+		case "Create profile":
+			err = a.cmdCreateProfile(nil)
+		case "Inspect profile":
+			err = a.cmdGetProfile(nil)
+		case "Update profile":
+			err = a.cmdUpdateProfile(nil)
+		case "Delete profile":
+			err = a.cmdDeleteProfile(nil)
 		}
 		pop()
 		if errors.Is(err, ui.ErrBack) {
@@ -357,7 +357,7 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 		if promptedNoun {
 			a.setBackEnabled(a.backDepth > 0)
 			var err error
-			noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"site", "ruleset"})
+			noun, err = a.Prompter.Select(fmt.Sprintf("What would you like to %s?", verb), []string{"profile", "ruleset"})
 			if err != nil {
 				return err
 			}
@@ -383,22 +383,22 @@ func (a *App) dispatchVerbNoun(verb string, args []string) error {
 			case "delete":
 				err = a.cmdDeleteRuleset(rest)
 			}
-		case "site", "sites":
+		case "profile", "profiles":
 			switch verb {
 			case "create":
-				err = a.cmdCreateSite(rest)
+				err = a.cmdCreateProfile(rest)
 			case "get":
-				err = a.cmdGetSite(rest)
+				err = a.cmdGetProfile(rest)
 			case "update":
-				err = a.cmdUpdateSite(rest)
+				err = a.cmdUpdateProfile(rest)
 			case "delete":
-				err = a.cmdDeleteSite(rest)
+				err = a.cmdDeleteProfile(rest)
 			}
 		case "-h", "--help":
 			a.printHelp()
 			err = nil
 		default:
-			err = fmt.Errorf("unknown resource %q for %q (expected 'site' or 'ruleset')", noun, verb)
+			err = fmt.Errorf("unknown resource %q for %q (expected 'profile' or 'ruleset')", noun, verb)
 		}
 		if pop != nil {
 			pop()
@@ -417,8 +417,8 @@ func (a *App) dispatchList(args []string) error {
 	switch strings.ToLower(args[0]) {
 	case "ruleset", "rulesets":
 		return a.cmdListRulesets(args[1:])
-	case "site", "sites":
-		return noticef("listing sites is unsupported because VoidPass never stores site addresses on disk")
+	case "profile", "profiles":
+		return noticef("listing profiles is unsupported because VoidPass never stores plaintext profile names on disk")
 	case "-h", "--help":
 		a.printHelp()
 		return nil
@@ -461,7 +461,7 @@ func (a *App) printHelp() {
 	fmt.Fprintln(a.Stdout, `Learn more about each command by typing '<command> --help'
 
 Usage:
-  vp <address> [profile|username|email] [flags]
+  vp <profile> [name|username|email] [flags]
   vp <command> [args] [flags]
 
 Root Flags:
@@ -473,7 +473,7 @@ Root Flags:
   -n, --note                Retrieve stored note
   -c, --recovery            Retrieve stored 2FA recovery codes
   -t, --totp                Generate live TOTP code instead of password
-  -i, --info                Display all stored site metadata
+  -i, --info                Display all stored profile metadata
   -p, --print               Print output to stdout
       --store <path>        Override store path (default ~/.voidpass/store)
 
@@ -487,11 +487,11 @@ Ruleset Commands:
   vp update ruleset <name> [constraint flags...] [--force]
   vp delete ruleset <name> [--force]
 
-Site Commands:
-  vp create site <address> [username|email] [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
-  vp get site <address> [profile|username|email]
-  vp update site <address> [profile|username|email] [site flags...] [--append-note] [--clear-*]
-  vp delete site <address> [profile|username|email]
+Profile Commands:
+  vp create profile <profile> [username|email] [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get profile <profile> [name|username|email]
+  vp update profile <profile> [name|username|email] [profile flags...] [--append-note] [--clear-*]
+  vp delete profile <profile> [name|username|email]
 
 Portability & Store:
   vp export [directory]

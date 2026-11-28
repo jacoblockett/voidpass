@@ -8,9 +8,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestSiteMenuCarouselWrapAround(t *testing.T) {
+func TestProfileMenuCarouselWrapAround(t *testing.T) {
 	// With 0 custom rulesets, Name is idx 0, Ruleset (idx 3) and divider are disabled.
-	m := newPickerModel("Select a field to edit for example.com:", buildSiteMenuItems(SitePromptInput{}, nil), "", "edit", true, "")
+	m := newPickerModel("Select a field to edit for example.com:", buildProfileMenuItems(ProfilePromptInput{}, nil), "", "edit", true, "")
 	if m.items[m.cursor].key != "name" {
 		t.Fatalf("expected initial cursor on name, got %q", m.items[m.cursor].key)
 	}
@@ -28,7 +28,7 @@ func TestSiteMenuCarouselWrapAround(t *testing.T) {
 	}
 
 	// With custom rulesets available, default Ruleset must have empty hint (never "default").
-	mWithRS := newPickerModel("Select a field to edit for example.com:", buildSiteMenuItems(SitePromptInput{}, []string{"bank"}), "", "edit", false, "")
+	mWithRS := newPickerModel("Select a field to edit for example.com:", buildProfileMenuItems(ProfilePromptInput{}, []string{"bank"}), "", "edit", false, "")
 	for _, it := range mWithRS.items {
 		if it.key == "ruleset" && it.hint != "" {
 			t.Fatalf("expected empty hint for default ruleset, got %q", it.hint)

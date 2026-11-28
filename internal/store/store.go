@@ -70,7 +70,7 @@ type Header struct {
 	Flags      uint8
 }
 
-// Row is a uniform fixed-size 1,184-byte record (real site or chaff).
+// Row is a uniform fixed-size 1,184-byte record (real profile or chaff).
 type Row struct {
 	LookupID  [crypto.LookupIDSize]byte
 	RotSalt   [crypto.RotSaltSize]byte
@@ -500,9 +500,9 @@ func (s *Store) HasRowForKey(kr *Keyring, rawKey string) bool {
 	return false
 }
 
-// ReadSite finds and decrypts the site row (and any continuation chunks) for lookupID.
+// ReadProfile finds and decrypts the profile row (and any continuation chunks) for lookupID.
 // Returns found=false if absent.
-func (s *Store) ReadSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (*Row, crypto.EnvelopePayload, bool, error) {
+func (s *Store) ReadProfile(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (*Row, crypto.EnvelopePayload, bool, error) {
 	_, row, ok := s.FindRow(lookupID)
 	if !ok {
 		return nil, crypto.EnvelopePayload{}, false, nil
@@ -529,9 +529,9 @@ func (s *Store) ReadSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (*Row,
 	return nil, crypto.EnvelopePayload{}, true, lastErr
 }
 
-// ReadSiteByKey checks every salt in kr for a legacy O(1) lookup by rawKey,
+// ReadProfileByKey checks every salt in kr for a legacy O(1) lookup by rawKey,
 // returning the newest authenticated match (if any).
-func (s *Store) ReadSiteByKey(kr *Keyring, rawKey string) (*Row, crypto.EnvelopePayload, bool, error) {
+func (s *Store) ReadProfileByKey(kr *Keyring, rawKey string) (*Row, crypto.EnvelopePayload, bool, error) {
 	if kr == nil || len(kr.All) == 0 {
 		return nil, crypto.EnvelopePayload{}, false, nil
 	}
@@ -543,7 +543,7 @@ func (s *Store) ReadSiteByKey(kr *Keyring, rawKey string) (*Row, crypto.Envelope
 	)
 	for _, k := range kr.All {
 		lid := k.LookupID(rawKey)
-		row, payload, found, err := s.ReadSite(SingleKeyring(k), lid)
+		row, payload, found, err := s.ReadProfile(SingleKeyring(k), lid)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -569,19 +569,19 @@ func (s *Store) ReadSiteByKey(kr *Keyring, rawKey string) (*Row, crypto.Envelope
 	return nil, crypto.EnvelopePayload{}, false, nil
 }
 
-// SiteMatch pairs a stored row with its decrypted envelope payload and any
+// ProfileMatch pairs a stored row with its decrypted envelope payload and any
 // older duplicate LookupIDs for the exact same profile from other merged salts.
-type SiteMatch struct {
+type ProfileMatch struct {
 	Row          Row
 	Payload      crypto.EnvelopePayload
 	DuplicateIDs [][crypto.LookupIDSize]byte
 }
 
-// FindSitesByAddress scans authenticated real primary envelopes across all salts
-// in kr and returns all stored profiles belonging to normalizedAddress using its
-// one-way SiteTag (plus any legacy default row matching LookupID(normalizedAddress)).
-// Overlapping identical profiles across merged salts are deduplicated by newest RotatedAt.
-func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []SiteMatch {
+// FindProfiles scans authenticated real primary envelopes across all salts in
+// kr and returns all stored profiles matching normalizedTarget by keyed
+// ProfileTag, legacy LookupID, or encrypted profile Name. Overlapping identical
+// profiles across merged salts are deduplicated by newest RotatedAt.
+func (s *Store) FindProfiles(kr *Keyring, normalizedTarget string) []ProfileMatch {
 	if kr == nil || len(kr.All) == 0 || len(s.Rows) == 0 {
 		return nil
 	}
@@ -589,12 +589,12 @@ func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []Site
 	wantTags := make([]string, len(kr.All))
 	defaultLIDs := make([][crypto.LookupIDSize]byte, len(kr.All))
 	for i, k := range kr.All {
-		wantTags[i] = k.SiteTag(normalizedAddress)
-		defaultLIDs[i] = k.LookupID(normalizedAddress)
+		wantTags[i] = k.ProfileTag(normalizedTarget)
+		defaultLIDs[i] = k.LookupID(normalizedTarget)
 	}
 
 	type candidate struct {
-		match    SiteMatch
+		match    ProfileMatch
 		keyOrder int
 	}
 	byProfile := make(map[string]*candidate)
@@ -613,17 +613,23 @@ func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []Site
 			if err != nil {
 				break
 			}
-			if payload.SiteTag == wantTags[ki] || (payload.SiteTag == "" && row.LookupID == defaultLIDs[ki]) {
-				pkey := normalize.RowKey(normalizedAddress, payload.Name, payload.Username, payload.Email)
+			matchedTag := payload.SiteTag == wantTags[ki] || (payload.SiteTag == "" && row.LookupID == defaultLIDs[ki])
+			matchedName := payload.Name != "" && normalize.CanonicalName(payload.Name) == normalizedTarget
+			if matchedTag || matchedName {
+				canonTarget := payload.Target
+				if canonTarget == "" {
+					canonTarget = normalizedTarget
+				}
+				pkey := normalize.RowKey(canonTarget, payload.Name, payload.Username, payload.Email)
 				cur, exists := byProfile[pkey]
 				if !exists {
 					byProfile[pkey] = &candidate{
-						match:    SiteMatch{Row: row, Payload: payload},
+						match:    ProfileMatch{Row: row, Payload: payload},
 						keyOrder: ki,
 					}
 				} else if row.RotatedAt > cur.match.Row.RotatedAt || (row.RotatedAt == cur.match.Row.RotatedAt && ki < cur.keyOrder) {
 					dups := append(cur.match.DuplicateIDs, cur.match.Row.LookupID)
-					cur.match = SiteMatch{Row: row, Payload: payload, DuplicateIDs: dups}
+					cur.match = ProfileMatch{Row: row, Payload: payload, DuplicateIDs: dups}
 					cur.keyOrder = ki
 				} else {
 					cur.match.DuplicateIDs = append(cur.match.DuplicateIDs, row.LookupID)
@@ -633,7 +639,7 @@ func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []Site
 		}
 	}
 
-	matches := make([]SiteMatch, 0, len(byProfile))
+	matches := make([]ProfileMatch, 0, len(byProfile))
 	for _, c := range byProfile {
 		matches = append(matches, c.match)
 	}
@@ -641,21 +647,24 @@ func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []Site
 	sort.Slice(matches, func(i, j int) bool {
 		li := normalize.ProfileLabel(matches[i].Payload.Name, matches[i].Payload.Username, matches[i].Payload.Email)
 		lj := normalize.ProfileLabel(matches[j].Payload.Name, matches[j].Payload.Username, matches[j].Payload.Email)
-		return li < lj
+		if li != lj {
+			return li < lj
+		}
+		return matches[i].Payload.Target < matches[j].Payload.Target
 	})
 	return matches
 }
 
-// ReplaceSiteKey atomically replaces an existing site's old lookup_id row (and
-// any linked continuation chunks) with fresh chaff and writes the updated site
-// at newLookupID under kr.Primary.
-func (s *Store) ReplaceSiteKey(kr *Keyring, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+// ReplaceProfileKey atomically replaces an existing profile's old lookup_id row
+// (and any linked continuation chunks) with fresh chaff and writes the updated
+// profile at newLookupID under kr.Primary.
+func (s *Store) ReplaceProfileKey(kr *Keyring, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if oldLookupID != newLookupID {
 		if err := s.chaffRowAndChain(kr, oldLookupID); err != nil {
 			return err
 		}
 	}
-	return s.UpsertSite(kr, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
+	return s.UpsertProfile(kr, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
 }
 
 func (s *Store) chaffRowAndChain(kr *Keyring, lookupID [crypto.LookupIDSize]byte) error {
@@ -683,9 +692,9 @@ func (s *Store) ChaffDuplicates(kr *Keyring, dupIDs [][crypto.LookupIDSize]byte)
 	return nil
 }
 
-// UpsertSiteDeferredChaff writes a site profile without mutating chaff rows,
+// UpsertProfileDeferredChaff writes a profile without mutating chaff rows,
 // allowing bulk imports to call MutateChaff once at the end.
-func (s *Store) UpsertSiteDeferredChaff(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+func (s *Store) UpsertProfileDeferredChaff(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if kr == nil || kr.Primary == nil {
 		return fmt.Errorf("store keyring not initialized")
 	}
@@ -756,19 +765,19 @@ func (s *Store) UpsertSiteDeferredChaff(kr *Keyring, lookupID [crypto.LookupIDSi
 	return nil
 }
 
-// UpsertSite compresses and encrypts payload into one or more uniform 1,184-byte
+// UpsertProfile compresses and encrypts payload into one or more uniform 1,184-byte
 // rows under kr.Primary (chaining continuation chunks when needed), chaffs any
 // stale continuation rows, and mutates 5-10% of verified chaff rows.
-func (s *Store) UpsertSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
-	if err := s.UpsertSiteDeferredChaff(kr, lookupID, rotSalt, rotatedAt, rulesetName, payload); err != nil {
+func (s *Store) UpsertProfile(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+	if err := s.UpsertProfileDeferredChaff(kr, lookupID, rotSalt, rotatedAt, rulesetName, payload); err != nil {
 		return err
 	}
 	return s.MutateChaff(kr)
 }
 
-// DeleteSite overwrites the matching row (and any linked continuation chunks)
+// DeleteProfile overwrites the matching row (and any linked continuation chunks)
 // with fresh chaff and mutates 5-10% of other chaff rows.
-func (s *Store) DeleteSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (bool, error) {
+func (s *Store) DeleteProfile(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (bool, error) {
 	idx, _, ok := s.FindRow(lookupID)
 	if !ok {
 		return false, nil
@@ -784,7 +793,7 @@ func (s *Store) DeleteSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (boo
 	return true, s.MutateChaff(kr)
 }
 
-// CountRealRulesetRefs counts authenticated real site rows across all salts
+// CountRealRulesetRefs counts authenticated real profile rows across all salts
 // referencing ruleset name.
 func (s *Store) CountRealRulesetRefs(kr *Keyring, name string) int {
 	count := 0
@@ -799,7 +808,7 @@ func (s *Store) CountRealRulesetRefs(kr *Keyring, name string) int {
 	return count
 }
 
-// ClearRealRulesetRefs resets all real sites across all salts referencing name
+// ClearRealRulesetRefs resets all real profiles across all salts referencing name
 // back to the default ruleset ("") and refreshes any chaff decoys carrying name.
 func (s *Store) ClearRealRulesetRefs(kr *Keyring, name string) (int, error) {
 	cleared := 0
@@ -931,7 +940,7 @@ func (s *Store) ExportSelective(kr *Keyring, lookupIDs [][crypto.LookupIDSize]by
 	return data, found, err
 }
 
-// ExportRulesetsOnly encodes only named ruleset profiles with zero site rows.
+// ExportRulesetsOnly encodes only named ruleset profiles with zero profile rows.
 func (s *Store) ExportRulesetsOnly() ([]byte, error) {
 	exp := &Store{
 		Header:   s.Header,

@@ -62,9 +62,9 @@ func UnsupportedFormatError() error {
 	return unsupportedFormatErr{msg: b.String()}
 }
 
-// Entry represents a single normalized site profile ready to store in VoidPass.
+// Entry represents a single normalized profile ready to store in VoidPass.
 type Entry struct {
-	Address       string
+	Target        string
 	Name          string
 	Username      string
 	Email         string
@@ -84,7 +84,7 @@ type FailedEntry struct {
 	Reason   string
 }
 
-// ParseResult holds the detected origin, valid site entries, and any failed entries.
+// ParseResult holds the detected origin, valid profile entries, and any failed entries.
 type ParseResult struct {
 	Source      string
 	Entries     []Entry
@@ -235,16 +235,35 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 			continue
 		}
 
-		hosts, failReason := extractHostAddresses(rec.URLs)
-		if len(hosts) == 0 {
-			res.Failed = append(res.Failed, FailedEntry{
-				URL:      firstURL,
-				Username: username,
-				Email:    email,
-				Password: rec.Password,
-				Reason:   failReason,
-			})
-			continue
+		targets, failReason := extractHostAddresses(rec.URLs)
+		if len(targets) == 0 {
+			if name != "" {
+				normName, err := normalize.Target(name)
+				if err != nil {
+					reason := "Invalid profile name"
+					if normalize.IsReservedSubcommand(name) {
+						reason = "Profile name conflicts with reserved command"
+					}
+					res.Failed = append(res.Failed, FailedEntry{
+						URL:      firstURL,
+						Username: username,
+						Email:    email,
+						Password: rec.Password,
+						Reason:   reason,
+					})
+					continue
+				}
+				targets = []string{normName}
+			} else {
+				res.Failed = append(res.Failed, FailedEntry{
+					URL:      firstURL,
+					Username: username,
+					Email:    email,
+					Password: rec.Password,
+					Reason:   failReason,
+				})
+				continue
+			}
 		}
 
 		note := buildNote(rec.Note, rec.ExtraNotes)
@@ -254,14 +273,14 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 		if rec.Expires != "" {
 			res.HasExpires = true
 		}
-		for _, host := range hosts {
+		for _, target := range targets {
 			var rsCopy *ruleset.Ruleset
 			if rec.Ruleset != nil {
 				r := *rec.Ruleset
 				rsCopy = &r
 			}
 			res.Entries = append(res.Entries, Entry{
-				Address:       host,
+				Target:        target,
 				Name:          name,
 				Username:      username,
 				Email:         email,
@@ -306,7 +325,7 @@ func isValidEmail(s string) bool {
 	if !strings.Contains(domain, ".") {
 		return false
 	}
-	_, err = normalize.Address(domain)
+	_, err = normalize.HostURL(domain)
 	return err == nil
 }
 
@@ -376,7 +395,7 @@ func extractHostAddresses(rawURLs []string) ([]string, string) {
 	if sawNonWebScheme {
 		return nil, "Unsupported URI scheme"
 	}
-	return nil, "Missing or invalid site address"
+	return nil, "Missing profile target"
 }
 
 func normalizeHostOnly(raw string) (string, error) {
@@ -400,7 +419,7 @@ func normalizeHostOnly(raw string) (string, error) {
 			hostPort = host + ":" + port
 		}
 	}
-	return normalize.Address(hostPort)
+	return normalize.HostURL(hostPort)
 }
 
 func parseZIP(raw []byte) (*ParseResult, error) {

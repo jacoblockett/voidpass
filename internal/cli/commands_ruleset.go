@@ -237,7 +237,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 	fs.StringArrayVarP(&sameCharMaxList, "same-char-max", "s", nil, "replace repeat-cap constraints N:class|chars (or N for full charset)")
 	fs.StringArrayVarP(&atLeastList, "at-least", "a", nil, "replace minimum constraints N:class|chars")
 	fs.StringArrayVarP(&atMostList, "at-most", "x", nil, "replace maximum constraints N:class|chars")
-	fs.BoolVar(&force, "force", false, "update even when active sites reference this ruleset")
+	fs.BoolVar(&force, "force", false, "update even when active profiles reference this ruleset")
 	a.configureFlagSet(
 		fs,
 		"vp update ruleset <name> [flags]",
@@ -397,8 +397,8 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		case 3:
 			a.setBackEnabled(true)
 			ok, err := a.Prompter.Confirm(
-				fmt.Sprintf("%d site(s) reference ruleset %q. Update anyway?", refs, name),
-				"Updating constraints will change the derived password for every bound site.",
+				fmt.Sprintf("%d %s reference ruleset %q. Update anyway?", refs, pluralize(refs, "profile", "profiles"), name),
+				"Updating constraints will change the derived password for every bound profile.",
 			)
 			if errors.Is(err, ui.ErrBack) {
 				step = 2
@@ -408,7 +408,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 				return err
 			}
 			if !ok {
-				return noticef("update canceled: %d active site(s) reference %q (pass --force to update anyway)", refs, name)
+				return noticef("update canceled: %d active %s reference %q (pass --force to update anyway)", refs, pluralize(refs, "profile", "profiles"), name)
 			}
 			step = 4
 		}
@@ -426,7 +426,7 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 	fs := pflag.NewFlagSet("delete ruleset", pflag.ContinueOnError)
 
 	var force bool
-	fs.BoolVar(&force, "force", false, "delete even if sites reference this ruleset (reverts them to default)")
+	fs.BoolVar(&force, "force", false, "delete even if profiles reference this ruleset (reverts them to default)")
 	a.configureFlagSet(
 		fs,
 		"vp delete ruleset <name> [--force]",
@@ -497,7 +497,7 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 
 	refs := st.CountRealRulesetRefs(kr, name)
 	if refs > 0 && !force {
-		return noticef("cannot delete ruleset %q: %d active site(s) still reference it (pass --force to revert them to default)", name, refs)
+		return noticef("cannot delete ruleset %q: %d active %s still reference it (pass --force to revert them to default)", name, refs, pluralize(refs, "profile", "profiles"))
 	}
 
 	cleared, err := st.ClearRealRulesetRefs(kr, name)

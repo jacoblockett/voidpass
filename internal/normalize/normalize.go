@@ -8,21 +8,88 @@ import (
 	"strings"
 )
 
-// Address normalizes any raw site address or URL into a deterministic canonical
-// key using VoidPass's 5-step pipeline and validates that the host is a valid
-// domain name, IP address, or localhost:
+var reservedSubcommands = map[string]bool{
+	"create":   true,
+	"get":      true,
+	"list":     true,
+	"ls":       true,
+	"update":   true,
+	"delete":   true,
+	"rm":       true,
+	"export":   true,
+	"import":   true,
+	"generate": true,
+	"gen":      true,
+	"store":    true,
+	"help":     true,
+	"version":  true,
+}
+
+// IsReservedSubcommand reports whether name matches a top-level vp subcommand.
+func IsReservedSubcommand(name string) bool {
+	return reservedSubcommands[CanonicalName(name)]
+}
+
+// CanonicalName trims surrounding whitespace, collapses internal spaces, and
+// lowercases a profile name for case-insensitive matching.
+func CanonicalName(raw string) string {
+	return strings.ToLower(strings.Join(strings.Fields(raw), " "))
+}
+
+// Target normalizes a profile name or web address into a deterministic canonical
+// key. URLs and valid hosts (domains, IPs, localhost) run through VoidPass's
+// URL normalization pipeline; plain names (such as "Steam" or "Home Wi-Fi") are
+// whitespace-collapsed and lowercased. Reserved subcommand names and flag-like
+// inputs starting with '-' are rejected to keep CLI subcommands pure.
+func Target(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("profile name cannot be empty")
+	}
+	if strings.ContainsAny(s, "\r\n\t") {
+		return "", fmt.Errorf("invalid profile name %q", raw)
+	}
+	if strings.HasPrefix(s, "-") {
+		return "", fmt.Errorf("profile name %q cannot start with '-'", raw)
+	}
+
+	collapsed := strings.Join(strings.Fields(s), " ")
+	if IsReservedSubcommand(collapsed) {
+		return "", fmt.Errorf("%q is a reserved command name", collapsed)
+	}
+
+	lower := strings.ToLower(collapsed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		addr, err := HostURL(collapsed)
+		if err != nil {
+			return "", fmt.Errorf("invalid URL %q", raw)
+		}
+		return addr, nil
+	}
+
+	if !strings.Contains(collapsed, " ") {
+		if addr, err := HostURL(collapsed); err == nil {
+			return addr, nil
+		}
+	}
+
+	return lower, nil
+}
+
+// HostURL normalizes and strictly validates a web address (domain, IP, or
+// localhost with optional port and path):
 //  1. Trim whitespace; prepend "https://" if "://" is absent.
 //  2. Lowercase host, strip default ports (:80, :443), strip leading "www." only.
 //  3. Discard query strings and fragments.
 //  4. Clean path dot-segments and strip trailing slashes ("/" -> "").
 //  5. Join canonical host (with non-default port if present) + normalized path.
-func Address(raw string) (string, error) {
+func HostURL(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", fmt.Errorf("address cannot be empty")
 	}
 	if strings.ContainsAny(s, " \t\r\n") {
-		return "", fmt.Errorf("invalid site address %q", raw)
+		return "", fmt.Errorf("invalid address %q", raw)
 	}
 
 	parseInput := s
@@ -32,16 +99,16 @@ func Address(raw string) (string, error) {
 
 	u, err := url.Parse(parseInput)
 	if err != nil {
-		return "", fmt.Errorf("invalid site address %q: %w", raw, err)
+		return "", fmt.Errorf("invalid address %q: %w", raw, err)
 	}
 
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" {
-		return "", fmt.Errorf("invalid site address %q", raw)
+		return "", fmt.Errorf("invalid address %q", raw)
 	}
 	host = strings.TrimPrefix(host, "www.")
 	if host == "" || !isValidHost(host) {
-		return "", fmt.Errorf("invalid site address %q", raw)
+		return "", fmt.Errorf("invalid address %q", raw)
 	}
 
 	port := u.Port()
@@ -108,14 +175,14 @@ func isValidHost(host string) bool {
 	return true
 }
 
-// Account trims surrounding whitespace from a profile name, username, or email
+// Account trims surrounding whitespace from a profile label, username, or email
 // while preserving case sensitivity.
 func Account(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
 // CredentialSeed returns the deterministic credential seed from username and
-// email only (site profile Name is a display label and never enters password
+// email only (profile Name is a display label and never enters password
 // derivation). When both username and email are set, both are included so
 // distinct combinations produce distinct passwords.
 func CredentialSeed(username, email string) string {
@@ -131,33 +198,33 @@ func CredentialSeed(username, email string) string {
 	}
 }
 
-// Key joins a normalized site address and optional credential seed into the
+// Key joins a normalized target and optional credential seed into the
 // canonical key used for deterministic password derivation.
-func Key(normalizedAddr, credSeed string) string {
+func Key(normalizedTarget, credSeed string) string {
 	if credSeed == "" {
-		return normalizedAddr
+		return normalizedTarget
 	}
-	return normalizedAddr + "\x00" + credSeed
+	return normalizedTarget + "\x00" + credSeed
 }
 
-// RowKey produces the unique blind-index key for a stored site profile.
-// Single-credential profiles (username only or email only, with no profile Name)
+// RowKey produces the unique blind-index key for a stored profile.
+// Single-credential profiles (username only or email only, with no Name label)
 // match Key() directly for O(1) CLI lookup; profiles with a Name or both
 // username and email get a collision-free composite key.
-func RowKey(normalizedAddr, name, username, email string) string {
+func RowKey(normalizedTarget, name, username, email string) string {
 	n := Account(name)
 	u := Account(username)
 	m := Account(email)
 	if n == "" && u != "" && m == "" {
-		return Key(normalizedAddr, u)
+		return Key(normalizedTarget, u)
 	}
 	if n == "" && u == "" && m != "" {
-		return Key(normalizedAddr, m)
+		return Key(normalizedTarget, m)
 	}
 	if n == "" && u == "" && m == "" {
-		return normalizedAddr
+		return normalizedTarget
 	}
-	return normalizedAddr + "\x00n:" + n + "\x00u:" + u + "\x00m:" + m
+	return normalizedTarget + "\x00n:" + n + "\x00u:" + u + "\x00m:" + m
 }
 
 // PrimaryIdentifier returns the highest-priority non-empty identifier in the
@@ -172,8 +239,8 @@ func PrimaryIdentifier(name, username, email string) string {
 	return Account(email)
 }
 
-// ProfileLabel formats a site profile using the hierarchy Name, then Username,
-// then Email, with any remaining set fields comma-delimited in parentheses.
+// ProfileLabel formats a profile's distinguishing label using the hierarchy
+// Name, then Username, then Email, with remaining set fields in parentheses.
 func ProfileLabel(name, username, email string) string {
 	parts := make([]string, 0, 3)
 	if n := Account(name); n != "" {
@@ -195,26 +262,26 @@ func ProfileLabel(name, username, email string) string {
 	}
 }
 
-// DisplayLabel formats a site address and optional primary identifier for
-// notices and error messages.
-func DisplayLabel(normalizedAddr, primary string) string {
+// DisplayLabel formats a profile target and optional primary identifier for
+// notices and error messages without repeating an identical name.
+func DisplayLabel(normalizedTarget, primary string) string {
 	p := Account(primary)
-	if p == "" {
-		return normalizedAddr
+	if p == "" || CanonicalName(p) == normalizedTarget {
+		return normalizedTarget
 	}
-	return normalizedAddr + " (" + p + ")"
+	return normalizedTarget + " (" + p + ")"
 }
 
 // RelayLabel formats the consistent target label used in copy and rotation
 // confirmation messages:
-//   - With site profile: "site profile <addr> (<name>) [<user>/<email>]"
-//   - Without site profile: "<addr> [<cred>]" (or bare "<addr>")
-func RelayLabel(normalizedAddr string, hasProfile bool, name, username, email, statelessCred string) string {
+//   - With stored profile: "profile <target> (<name>) [<user>/<email>]"
+//   - Without stored profile: "<target> [<cred>]" (or bare "<target>")
+func RelayLabel(normalizedTarget string, hasProfile bool, name, username, email, statelessCred string) string {
 	var b strings.Builder
 	if hasProfile {
-		b.WriteString("site profile ")
-		b.WriteString(normalizedAddr)
-		if n := Account(name); n != "" {
+		b.WriteString("profile ")
+		b.WriteString(normalizedTarget)
+		if n := Account(name); n != "" && CanonicalName(n) != normalizedTarget {
 			b.WriteString(" (")
 			b.WriteString(n)
 			b.WriteByte(')')
@@ -240,7 +307,7 @@ func RelayLabel(normalizedAddr string, hasProfile bool, name, username, email, s
 		return b.String()
 	}
 
-	b.WriteString(normalizedAddr)
+	b.WriteString(normalizedTarget)
 	if c := Account(statelessCred); c != "" {
 		b.WriteString(" [")
 		b.WriteString(c)

@@ -32,18 +32,18 @@ type Prompter interface {
 	MasterPassword(prompt string) (string, error)
 	Secret(title, description string) (string, error)
 	RootAction() (string, error)
-	Address(title string) (string, error)
+	Target(title string) (string, error)
 	Input(title string, validate func(string) error) (string, error)
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
 	MultiSelect(title string, options []string) ([]string, error)
 	SeedChangeChoice(changedSummary string) (string, error)
 	RulesetBuilder(name string, initial *ruleset.Ruleset) (ruleset.Ruleset, error)
-	SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string, initialErr string) (SitePromptInput, error)
+	ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string) (ProfilePromptInput, error)
 }
 
-// SitePromptInput holds values gathered interactively for creating or updating a site.
-type SitePromptInput struct {
+// ProfilePromptInput holds values gathered interactively for creating or updating a profile.
+type ProfilePromptInput struct {
 	Name          string
 	Ruleset       string
 	Expires       string
@@ -142,7 +142,7 @@ func (p *HuhPrompter) RootAction() (string, error) {
 			huh.NewOption("Generate password", "derive"),
 			huh.NewOption("Generate quick password", "quickgen"),
 			huh.NewOption("Generate TOTP", "totp"),
-			huh.NewOption("Manage sites", "site"),
+			huh.NewOption("Manage profiles", "profile"),
 			huh.NewOption("Manage rulesets", "ruleset"),
 			huh.NewOption("Manage store", "store"),
 		).
@@ -153,22 +153,22 @@ func (p *HuhPrompter) RootAction() (string, error) {
 	return action, nil
 }
 
-func (p *HuhPrompter) Address(title string) (string, error) {
+func (p *HuhPrompter) Target(title string) (string, error) {
 	if !p.IsInteractive() {
-		return "", fmt.Errorf("missing required site address")
+		return "", fmt.Errorf("missing required profile name")
 	}
-	var addr string
+	var target string
 	field := huh.NewInput().
 		Title(title).
-		Value(&addr).
+		Value(&target).
 		Validate(func(s string) error {
-			_, err := normalize.Address(s)
+			_, err := normalize.Target(s)
 			return err
 		})
 	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(addr), nil
+	return strings.TrimSpace(target), nil
 }
 
 func (p *HuhPrompter) Input(title string, validate func(string) error) (string, error) {
@@ -239,7 +239,7 @@ func (p *HuhPrompter) MultiSelect(title string, options []string) ([]string, err
 	return chosen, nil
 }
 
-// SeedChangeChoice prompts the user when editing a site profile changes
+// SeedChangeChoice prompts the user when editing a profile changes
 // anything that can affect password generation (credentials or bound ruleset).
 // Returns "save", "continue", or "cancel".
 func (p *HuhPrompter) SeedChangeChoice(changedSummary string) (string, error) {
@@ -248,9 +248,9 @@ func (p *HuhPrompter) SeedChangeChoice(changedSummary string) (string, error) {
 	}
 	var choice string
 	sel := huh.NewSelect[string]().
-		Title(fmt.Sprintf("Updating the %s can change the password generated for this site. Select what you would like to do:", changedSummary)).
+		Title(fmt.Sprintf("Updating the %s can change the password generated for this profile. Select what you would like to do:", changedSummary)).
 		Options(
-			huh.NewOption("Save the current password to the site  "+warnStyle.Render("not recommended"), "save"),
+			huh.NewOption("Save the current password to the profile  "+warnStyle.Render("not recommended"), "save"),
 			huh.NewOption("Continue with the update, changing the password  "+hintStyle.Render("your previous password will be copied to your clipboard immediately"), "continue"),
 			huh.NewOption("Cancel the update", "cancel"),
 		).
@@ -261,11 +261,11 @@ func (p *HuhPrompter) SeedChangeChoice(changedSummary string) (string, error) {
 	return choice, nil
 }
 
-// SiteEditor presents the Option A huh-themed field-picker menu with inline
-// previews, truly unselectable divider/disabled Ruleset, and Delete-to-clear.
-func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rulesetNames []string, initialErr string) (SitePromptInput, error) {
+// ProfileEditor presents the huh-themed field-picker menu with inline previews,
+// unselectable divider/disabled Ruleset, and Delete-to-clear.
+func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string) (ProfilePromptInput, error) {
 	if !p.IsInteractive() {
-		return SitePromptInput{}, fmt.Errorf("interactive site editor requires a terminal")
+		return ProfilePromptInput{}, fmt.Errorf("interactive profile editor requires a terminal")
 	}
 
 	state := initial
@@ -273,9 +273,9 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 	errMsg := initialErr
 
 	for {
-		selected, cleared, err := runSiteMenu(siteLabel, state, rulesetNames, focusKey, p.canBack, errMsg)
+		selected, cleared, err := runProfileMenu(profileLabel, state, rulesetNames, focusKey, p.canBack, errMsg)
 		if err != nil {
-			return SitePromptInput{}, err
+			return ProfilePromptInput{}, err
 		}
 		errMsg = ""
 
@@ -307,21 +307,16 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 		focusKey = selected
 		switch selected {
 		case "save":
-			if strings.TrimSpace(state.Name) == "" && strings.TrimSpace(state.Username) == "" && strings.TrimSpace(state.Email) == "" {
-				errMsg = "Set at least a name, username, or email before saving."
-				focusKey = "name"
-				continue
-			}
 			return state, nil
 
 		case "name":
 			val := state.Name
-			err := p.editInput("What name would you like to give this site profile?", "", &val, nil)
+			err := p.editInput("What label name would you like to give this profile?", "", &val, nil)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Name = strings.TrimSpace(val)
 
@@ -333,7 +328,7 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 			}
 			selectedRS := state.Ruleset
 			sel := huh.NewSelect[string]().
-				Title("Which ruleset should be applied to this site?").
+				Title("Which ruleset should be applied to this profile?").
 				Options(rsOpts...).
 				Value(&selectedRS)
 			err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, true)
@@ -341,7 +336,7 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Ruleset = selectedRS
 
@@ -351,36 +346,36 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Expires = updatedExp
 
 		case "username":
 			val := state.Username
-			err := p.editInput("What username is associated with this site?", "", &val, nil)
+			err := p.editInput("What username is associated with this profile?", "", &val, nil)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Username = strings.TrimSpace(val)
 
 		case "email":
 			val := state.Email
-			err := p.editInput("What email address is associated with this site?", "", &val, nil)
+			err := p.editInput("What email address is associated with this profile?", "", &val, nil)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Email = strings.TrimSpace(val)
 
 		case "password":
 			val := ""
 			field := huh.NewInput().
-				Title("What password would you like to store for this site?").
+				Title("What password would you like to store for this profile?").
 				Description(warnStyle.Render("Not recommended. Stores a password on disk until rotated.")).
 				EchoMode(huh.EchoModePassword).
 				Value(&val)
@@ -389,29 +384,29 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.SavedPassword = val
 
 		case "note":
 			val := state.Note
-			err := p.editInput("What notes would you like to save for this site?", "", &val, nil)
+			err := p.editInput("What notes would you like to save for this profile?", "", &val, nil)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.Note = strings.TrimSpace(val)
 
 		case "recovery":
 			val := strings.Join(state.RecoveryCodes, ", ")
-			err := p.editInput("Enter 2FA recovery codes for this site:", "Separate multiple codes with commas.", &val, nil)
+			err := p.editInput("Enter 2FA recovery codes for this profile:", "Separate multiple codes with commas.", &val, nil)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.RecoveryCodes = splitCommaNonEmpty(val)
 
@@ -428,7 +423,7 @@ func (p *HuhPrompter) SiteEditor(siteLabel string, initial SitePromptInput, rule
 				continue
 			}
 			if err != nil {
-				return SitePromptInput{}, err
+				return ProfilePromptInput{}, err
 			}
 			state.TOTP = strings.TrimSpace(val)
 		}
