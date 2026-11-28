@@ -194,21 +194,11 @@ func convertImcryptRuleset(src imcryptRuleset) (*ruleset.Ruleset, string, string
 	}
 
 	length := src.MinLength
-	switch {
-	case src.MinLength > 0 && src.MaxLength > 0:
-		if src.MinLength > src.MaxLength {
-			return nil, expires, "Invalid Imcrypt ruleset"
-		}
-		length = src.MinLength
-		if src.MinLength < src.MaxLength && length < 12 {
-			length = min(12, src.MaxLength)
-		}
-	case src.MaxLength > 0:
+	if length <= 0 {
 		length = src.MaxLength
 	}
 
 	var atLeast []ruleset.IterationConstraint
-	alcTotal := 0
 	for _, c := range src.AtLeastConstraints {
 		cs := ruleset.DedupeString(c.Charset)
 		if c.Iterations > 0 && cs != "" {
@@ -217,11 +207,7 @@ func convertImcryptRuleset(src imcryptRuleset) (*ruleset.Ruleset, string, string
 				Iterations: c.Iterations,
 				Charset:    cs,
 			})
-			alcTotal += c.Iterations
 		}
-	}
-	if src.MaxLength > 0 && alcTotal > length && alcTotal <= src.MaxLength {
-		length = alcTotal
 	}
 
 	var atMost []ruleset.IterationConstraint
