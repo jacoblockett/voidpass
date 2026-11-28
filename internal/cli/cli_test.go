@@ -672,10 +672,10 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if err := aCancel.Run([]string{"import", csvPath}); err == nil {
 		t.Fatalf("expected cancel NoticeError")
 	}
-	if !strings.Contains(errCancel.String(), "Storing fixed passwords runs counter to VoidPass's stateless model") ||
-		!strings.Contains(errCancel.String(), "Retained fields:") ||
-		!strings.Contains(errCancel.String(), "Detected Bitwarden export: 2 logins ready to import.") {
-		t.Fatalf("missing mission warning / preview on stderr: %q", errCancel.String())
+	if !strings.Contains(errCancel.String(), "Detected Bitwarden export.") ||
+		!strings.Contains(errCancel.String(), "Warning: Importing from external password managers encrypts and saves your passwords to the VoidPass store.") ||
+		strings.Contains(errCancel.String(), "Retained fields:") {
+		t.Fatalf("unexpected import warning / preview on stderr: %q", errCancel.String())
 	}
 
 	// 2. Confirming import imports Reddit, skips existing GitHub + non-login Passport, and writes vp_import_failed.csv.
@@ -749,8 +749,8 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 	if err := aIm.Run([]string{"import", imcryptCSV}); err != nil {
 		t.Fatalf("imcrypt import failed: %v", err)
 	}
-	if !strings.Contains(errIm.String(), "rulesets, and expiration intervals") {
-		t.Fatalf("expected rulesets + expiration intervals in retained fields: %q", errIm.String())
+	if !strings.Contains(errIm.String(), "Detected Imcrypt export.") {
+		t.Fatalf("expected Imcrypt detection message: %q", errIm.String())
 	}
 	if !strings.Contains(outIm.String(), "Imported 2 site profiles and 1 ruleset.") {
 		t.Fatalf("expected 2 profiles sharing 1 deduplicated ruleset, got %q", outIm.String())

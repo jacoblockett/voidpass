@@ -186,16 +186,9 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		return noticef("no logins found in %s", inFile)
 	}
 
-	printWarning(a.Stderr, "Storing fixed passwords runs counter to VoidPass's stateless model. This import exists solely as a convenience so you do not have to update every password immediately. Rotate your passwords as soon as possible with \"vp <site> --rotate\" so saved passwords are cleared from disk and replaced with derived passwords.")
-	fmt.Fprintf(a.Stderr, "Detected %s export: %d %s ready to import.\n", parsed.Source, len(parsed.Entries), pluralize(len(parsed.Entries), "login", "logins"))
-	retained := []string{"site address", "profile name", "username", "email", "saved password", "note", "TOTP"}
-	if parsed.HasRulesets {
-		retained = append(retained, "rulesets")
-	}
-	if parsed.HasExpires {
-		retained = append(retained, "expiration intervals")
-	}
-	fmt.Fprintf(a.Stderr, "Retained fields: %s, and %s.\n", strings.Join(retained[:len(retained)-1], ", "), retained[len(retained)-1])
+	fmt.Fprintf(a.Stderr, "Detected %s export.\n\n", parsed.Source)
+	printWarning(a.Stderr, "Warning: Importing from external password managers encrypts and saves your passwords to the VoidPass store. This isn't inherently dangerous but does pose risk. It is recommended that you rotate each of your passwords as soon as possible to clear them from disk.")
+	fmt.Fprintln(a.Stderr)
 
 	var masterPW string
 	step := 0
@@ -203,7 +196,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			ok, err := a.Prompter.Confirm("Proceed with importing these logins into your local store?", "")
+			ok, err := a.Prompter.Confirm("Proceed?", "")
 			if err != nil {
 				return err
 			}
