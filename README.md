@@ -39,6 +39,35 @@ go install ./cmd/vp
 
 Or build a local binary in the current directory with `go build -o vp ./cmd/vp` and run `./vp`.
 
+<details>
+<summary><code>vp</code> not found after <code>go install</code>?</summary>
+
+`go install` puts `vp` in Go's bin folder (`~/go/bin`), which is separate from where the `go` compiler lives. Add it to your `PATH`:
+
+**zsh**
+```sh
+echo 'export PATH="$(go env GOPATH)/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+**bash** (use `~/.bash_profile` on macOS)
+```sh
+echo 'export PATH="$(go env GOPATH)/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+**fish**
+```fish
+fish_add_path (go env GOPATH)/bin
+```
+
+**Windows (PowerShell)**
+```powershell
+$p = [Environment]::GetEnvironmentVariable("Path", "User").TrimEnd(';')
+[Environment]::SetEnvironmentVariable("Path", "$p;$(go env GOPATH)\bin", "User")
+```
+Open a new terminal afterward.
+
+</details>
+
 ## Quick Start
 
 Derive a password (VoidPass always prompts for your master password with hidden input so it never touches shell history):
