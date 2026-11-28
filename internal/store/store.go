@@ -683,10 +683,9 @@ func (s *Store) ChaffDuplicates(kr *Keyring, dupIDs [][crypto.LookupIDSize]byte)
 	return nil
 }
 
-// UpsertSite compresses and encrypts payload into one or more uniform 1,184-byte
-// rows under kr.Primary (chaining continuation chunks when needed), chaffs any
-// stale continuation rows, and mutates 5-10% of verified chaff rows.
-func (s *Store) UpsertSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+// UpsertSiteDeferredChaff writes a site profile without mutating chaff rows,
+// allowing bulk imports to call MutateChaff once at the end.
+func (s *Store) UpsertSiteDeferredChaff(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if kr == nil || kr.Primary == nil {
 		return fmt.Errorf("store keyring not initialized")
 	}
@@ -754,6 +753,16 @@ func (s *Store) UpsertSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotS
 		}
 	}
 
+	return nil
+}
+
+// UpsertSite compresses and encrypts payload into one or more uniform 1,184-byte
+// rows under kr.Primary (chaining continuation chunks when needed), chaffs any
+// stale continuation rows, and mutates 5-10% of verified chaff rows.
+func (s *Store) UpsertSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+	if err := s.UpsertSiteDeferredChaff(kr, lookupID, rotSalt, rotatedAt, rulesetName, payload); err != nil {
+		return err
+	}
 	return s.MutateChaff(kr)
 }
 

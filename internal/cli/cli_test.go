@@ -646,6 +646,106 @@ func TestCrossSaltIndependentStoresImportAndLifecycle(t *testing.T) {
 	}
 }
 
+func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	csvPath := filepath.Join(dir, "bitwarden.csv")
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	// Pre-create an existing VoidPass profile for github.com (alice@example.com) so we verify conflict handling.
+	aPre, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aPre.Run([]string{"create", "site", "github.com", "--name", "GitHub", "-m", "alice@example.com", "-n", "keep-me"}); err != nil {
+		t.Fatalf("create existing site failed: %v", err)
+	}
+
+	bwCSV := "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
+		"Work,0,login,GitHub,overwrite-attempt,,0,https://github.com/login,alice@example.com,old-gh-pw,\n" +
+		"Personal,1,login,Reddit,my note,CustomKey: CustomVal,0,https://www.reddit.com/login,bob@example.com,reddit-legacy-pw,JBSWY3DPEHPK3PXP\n" +
+		"Notes,0,note,Passport,12345,,0,,,,\n"
+	if err := os.WriteFile(csvPath, []byte(bwCSV), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Declining confirmation cancels cleanly without importing Reddit or writing vp_import_failed.csv.
+	aCancel, _, errCancel, _, prompterCancel := newTestApp(t, storePath, "master-pw", now)
+	prompterCancel.confirm = false
+	if err := aCancel.Run([]string{"import", csvPath}); err == nil {
+		t.Fatalf("expected cancel NoticeError")
+	}
+	if !strings.Contains(errCancel.String(), "Storing fixed passwords runs counter to VoidPass's stateless model") ||
+		!strings.Contains(errCancel.String(), "Retained fields:") ||
+		!strings.Contains(errCancel.String(), "Detected Bitwarden export: 2 logins ready to import.") {
+		t.Fatalf("missing mission warning / preview on stderr: %q", errCancel.String())
+	}
+
+	// 2. Confirming import imports Reddit, skips existing GitHub + non-login Passport, and writes vp_import_failed.csv.
+	aImp, outImp, errImp, _, prompterImp := newTestApp(t, storePath, "master-pw", now)
+	prompterImp.confirm = true
+	if err := aImp.Run([]string{"import", csvPath}); err != nil {
+		t.Fatalf("external import failed: %v", err)
+	}
+	failedPath := filepath.Join(dir, "vp_import_failed.csv")
+	if !strings.Contains(outImp.String(), "Imported 1 site profile. 2 items failed; see "+failedPath) {
+		t.Fatalf("unexpected import output: %q", outImp.String())
+	}
+	if !strings.Contains(errImp.String(), "Delete the unencrypted export file") {
+		t.Fatalf("expected delete reminder on stderr: %q", errImp.String())
+	}
+
+	// Verify vp_import_failed.csv contains Passport (Not a login item) and GitHub (Profile already exists).
+	failedRaw, err := os.ReadFile(failedPath)
+	if err != nil {
+		t.Fatalf("read vp_import_failed.csv: %v", err)
+	}
+	failedText := string(failedRaw)
+	if !strings.Contains(failedText, "Not a login item") || !strings.Contains(failedText, "Profile already exists") {
+		t.Fatalf("unexpected vp_import_failed.csv contents:\n%s", failedText)
+	}
+
+	// Verify Reddit returns legacy saved password, email, note + folder + custom field, and live TOTP!
+	aPw, outPw, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aPw.Run([]string{"reddit.com", "-p"}); err != nil {
+		t.Fatalf("lookup imported reddit failed: %v", err)
+	}
+	if strings.TrimSpace(outPw.String()) != "reddit-legacy-pw" {
+		t.Fatalf("reddit password = %q, want reddit-legacy-pw", strings.TrimSpace(outPw.String()))
+	}
+	aNote, outNote, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aNote.Run([]string{"reddit.com", "-n", "-p"}); err != nil {
+		t.Fatalf("lookup reddit note failed: %v", err)
+	}
+	if !strings.Contains(outNote.String(), "my note") || !strings.Contains(outNote.String(), "folder: Personal") || !strings.Contains(outNote.String(), "CustomKey: CustomVal") {
+		t.Fatalf("unexpected reddit note: %q", outNote.String())
+	}
+
+	// Verify existing GitHub profile was NOT overwritten without --overwrite.
+	aGH, outGH, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGH.Run([]string{"github.com", "-n", "-p"}); err != nil {
+		t.Fatalf("lookup github note failed: %v", err)
+	}
+	if strings.TrimSpace(outGH.String()) != "keep-me" {
+		t.Fatalf("existing github note was overwritten: %q", strings.TrimSpace(outGH.String()))
+	}
+
+	// Rotating imported Reddit clears saved password and switches to derived password!
+	aRot, outRot, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aRot.Run([]string{"reddit.com", "--rotate", "-p"}); err != nil {
+		t.Fatalf("rotate imported reddit failed: %v", err)
+	}
+	if strings.TrimSpace(outRot.String()) == "reddit-legacy-pw" || len(strings.TrimSpace(outRot.String())) != 12 {
+		t.Fatalf("expected rotated 12-char derived password, got %q", strings.TrimSpace(outRot.String()))
+	}
+
+	// 3. Unsupported file lists supported formats alphabetically + GitHub issues URL.
+	badFile := filepath.Join(dir, "random.txt")
+	_ = os.WriteFile(badFile, []byte("hello world"), 0o600)
+	aBad, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	err = aBad.Run([]string{"import", badFile})
+	if err == nil || !strings.Contains(err.Error(), "Supported export formats:") || !strings.Contains(err.Error(), "https://github.com/jacoblockett/voidpass/issues") {
+		t.Fatalf("unexpected unsupported file error: %v", err)
+	}
+}
+
 func TestMessageFormattingAndExitCodes(t *testing.T) {
 	var buf bytes.Buffer
 	code := PrintError(&buf, noticef("no custom rulesets found"))

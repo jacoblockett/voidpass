@@ -26,8 +26,26 @@ vp import vpstore
 ```
 
 - On a new machine with no existing store, `vp import` initializes your store from the backup so future syncs merge cleanly.
-- On an existing store (even one initialized independently on another machine), `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets.
+- On an existing store, `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets.
 - Pass `--overwrite` to force incoming rows and rulesets to win all conflicts.
+
+## Importing from Another Password Manager
+
+`vp import <file>` automatically detects native VoidPass backups as well as unencrypted exports from other password managers:
+
+- 1Password
+- Apple Passwords / Safari
+- Bitwarden
+- Chrome / Edge / Brave / Opera
+- Dashlane
+- Firefox
+- Generic CSV
+- KeePass / KeePassXC
+- LastPass
+- NordPass
+- Proton Pass
+
+VoidPass retains site address, profile name, username, email, saved password, note, and TOTP, appending non-metadata extra columns to the note. Any items that cannot be imported are written to `vp_import_failed.csv` in the same directory as the source file. Because imported logins store fixed passwords on disk, rotate them with `vp <site> --rotate` as soon as possible and delete the unencrypted export file when finished.
 
 ## Multi-Device Sync
 

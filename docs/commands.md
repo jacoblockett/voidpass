@@ -114,7 +114,7 @@ vp store
 
 - `vp export` saves your store to `./vpstore` in your current directory.
 - `vp export ./backups` creates missing directories automatically and saves to `./backups/vpstore` (include a file extension such as `vp export ./backups/work.vp` to specify a custom filename).
-- `vp import <file>` merges rows by keeping newer rotations, and prompts on ruleset conflicts unless `--overwrite` is passed.
+- `vp import <file>` auto-detects VoidPass store backups (merging newer rotations and prompting on ruleset conflicts unless `--overwrite` is passed) as well as unencrypted exports from major password managers and browsers.
 - `vp store` opens your local store location in the system file explorer.
 
 ## Version
