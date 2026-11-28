@@ -172,7 +172,7 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "vp export [directory] writes ./vpstore in CWD (or \u003cdir\u003e/vpstore for extensionless paths, creating missing parent dirs via ensureParentDir; explicit filenames with extensions honored). No flags on export. vp import \u003cfile\u003e [--overwrite] auto-detects native VPDB backups (passwordless blind-merge, supports cross-salt stores via ExtraSalts trailer FlagHasExtraSalts=1\u003c\u003c1 and parallel Store.DeriveKeyring, prints 'Done.') and external exports via internal/extimport (ZIP: 1Password .1pux, Proton Pass ZIP, Dashlane ZIP; JSON: Bitwarden, Proton Pass, 1Password; Imcrypt CSV with record_type/websites_json/record_json + group mapping; CSV: global case-insensitive header dictionary covering 10 managers/browsers + generic CSV). External imports strip URLs to host-only, ignore non-web app schemes when web URLs exist, validate strict email structure before promoting username-\u003eemail, exclude noisy internal metadata, append user extra fields as 'Header: value' to Note, display mission warning + retained fields confirmation, require master password, bulk upsert via UpsertSiteDeferredChaff, and write failed items to vp_import_failed.csv next to input. Unsupported files list all 13 supported formats alphabetically + GitHub issues link.",
+      "body": "vp export [directory] writes ./vpstore in CWD (or \u003cdir\u003e/vpstore for extensionless paths, creating missing parent dirs via ensureParentDir; explicit filenames with extensions honored). No flags on export. vp import \u003cfile\u003e [--overwrite] auto-detects native VPDB backups (passwordless blind-merge, supports cross-salt stores via ExtraSalts trailer FlagHasExtraSalts=1\u003c\u003c1 and parallel Store.DeriveKeyring, prints 'Done.') and external exports via internal/extimport (ZIP: 1Password .1pux, Proton Pass ZIP, Dashlane ZIP; JSON: Bitwarden, Proton Pass, 1Password; Imcrypt CSV with record_type/websites_json/record_json + group mapping + ruleset conversion with canonical deduplication into named VoidPass rulesets + TTL-\u003eExpires; CSV: global case-insensitive header dictionary covering 10 managers/browsers + generic CSV). External imports strip URLs to host-only, ignore non-web app schemes when web URLs exist, validate strict email structure before promoting username-\u003eemail, exclude noisy internal metadata, append user extra fields as 'Header: value' to Note, display mission warning + retained fields confirmation, require master password, bulk upsert via UpsertSiteDeferredChaff, and write failed items to vp_import_failed.csv next to input. Unsupported files list all 13 supported formats alphabetically + GitHub issues link.",
       "keywords": [
         "1password",
         "1pux",
@@ -211,7 +211,7 @@
         "internal/extimport/imcrypt.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-28T03:52:46Z"
+      "updated_at": "2026-11-28T04:03:08Z"
     },
     "project-overview": {
       "id": "project-overview",

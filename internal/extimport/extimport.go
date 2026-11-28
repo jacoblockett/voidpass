@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/jacoblockett/voidpass/internal/normalize"
+	"github.com/jacoblockett/voidpass/internal/ruleset"
 	"github.com/jacoblockett/voidpass/internal/totp"
 )
 
@@ -70,6 +71,8 @@ type Entry struct {
 	SavedPassword string
 	Note          string
 	TOTP          string
+	Expires       string
+	Ruleset       *ruleset.Ruleset
 }
 
 // FailedEntry records an export row or item that could not be imported.
@@ -83,22 +86,27 @@ type FailedEntry struct {
 
 // ParseResult holds the detected origin, valid site entries, and any failed entries.
 type ParseResult struct {
-	Source  string
-	Entries []Entry
-	Failed  []FailedEntry
+	Source      string
+	Entries     []Entry
+	Failed      []FailedEntry
+	HasRulesets bool
+	HasExpires  bool
 }
 
 // rawRecord is the intermediate representation produced by CSV, JSON, and ZIP parsers.
 type rawRecord struct {
-	URLs       []string
-	Name       string
-	Username   string
-	Email      string
-	Password   string
-	Note       string
-	TOTP       string
-	ExtraNotes []string
-	NonLogin   bool
+	URLs        []string
+	Name        string
+	Username    string
+	Email       string
+	Password    string
+	Note        string
+	TOTP        string
+	Expires     string
+	Ruleset     *ruleset.Ruleset
+	RulesetErr  string
+	ExtraNotes  []string
+	NonLogin    bool
 }
 
 // Parse detects the external password manager export format from raw file bytes
@@ -204,6 +212,17 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 			}
 		}
 
+		if rec.RulesetErr != "" {
+			res.Failed = append(res.Failed, FailedEntry{
+				URL:      firstURL,
+				Username: username,
+				Email:    email,
+				Password: rec.Password,
+				Reason:   rec.RulesetErr,
+			})
+			continue
+		}
+
 		hosts, failReason := extractHostAddresses(rec.URLs)
 		if len(hosts) == 0 {
 			res.Failed = append(res.Failed, FailedEntry{
@@ -217,7 +236,18 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 		}
 
 		note := buildNote(rec.Note, rec.ExtraNotes)
+		if rec.Ruleset != nil {
+			res.HasRulesets = true
+		}
+		if rec.Expires != "" {
+			res.HasExpires = true
+		}
 		for _, host := range hosts {
+			var rsCopy *ruleset.Ruleset
+			if rec.Ruleset != nil {
+				r := *rec.Ruleset
+				rsCopy = &r
+			}
 			res.Entries = append(res.Entries, Entry{
 				Address:       host,
 				Name:          name,
@@ -226,6 +256,8 @@ func finalizeRecords(source string, records []rawRecord) *ParseResult {
 				SavedPassword: rec.Password,
 				Note:          note,
 				TOTP:          totpVal,
+				Expires:       rec.Expires,
+				Ruleset:       rsCopy,
 			})
 		}
 	}

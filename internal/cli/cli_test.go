@@ -736,7 +736,36 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 		t.Fatalf("expected rotated 12-char derived password, got %q", strings.TrimSpace(outRot.String()))
 	}
 
-	// 3. Unsupported file lists supported formats alphabetically + GitHub issues URL.
+	// 3. Imcrypt CSV with custom ruleset + TTL binds a deduplicated named ruleset and honors it on --rotate.
+	imcryptCSV := filepath.Join(dir, "imcrypt.csv")
+	imRec1 := `{"type":"LOGIN","title":"BankOne","email":"a@bank.com","password":"legacy1","websites":["https://bank1.example.com","https://bank2.example.com"],"notes":"n1","ruleset":{"optional":false,"minLength":16,"maxLength":16,"passwordTTLIncrement":90,"passwordTTLUnit":0,"charset":"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ","sameCharMax":2,"atLeastConstraints":[{"type":"ALC","iterations":4,"charset":"0123456789"}]}}`
+	imContent := "record_type,id,created,updated,type,title,archived,email,username,password,password_created,previous_passwords_json,websites_json,two_factor_secret,notes,ruleset_json,name,group_item_ids_json,session_length_ms,record_json\n" +
+		"item,i1,1,2,LOGIN,BankOne,false,a@bank.com,,legacy1,1,[],[],,n1,{},,,,\"" + strings.ReplaceAll(imRec1, `"`, `""`) + "\"\n"
+	if err := os.WriteFile(imcryptCSV, []byte(imContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aIm, outIm, errIm, _, prompterIm := newTestApp(t, storePath, "master-pw", now)
+	prompterIm.confirm = true
+	if err := aIm.Run([]string{"import", imcryptCSV}); err != nil {
+		t.Fatalf("imcrypt import failed: %v", err)
+	}
+	if !strings.Contains(errIm.String(), "rulesets, and expiration intervals") {
+		t.Fatalf("expected rulesets + expiration intervals in retained fields: %q", errIm.String())
+	}
+	if !strings.Contains(outIm.String(), "Imported 2 site profiles and 1 ruleset.") {
+		t.Fatalf("expected 2 profiles sharing 1 deduplicated ruleset, got %q", outIm.String())
+	}
+	// Rotating bank1.example.com must derive a 16-char password obeying the imported Imcrypt ruleset!
+	aImRot, outImRot, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aImRot.Run([]string{"bank1.example.com", "--rotate", "-p"}); err != nil {
+		t.Fatalf("rotate imported imcrypt site failed: %v", err)
+	}
+	rotPW := strings.TrimSpace(outImRot.String())
+	if len(rotPW) != 16 {
+		t.Fatalf("expected 16-char password from imported Imcrypt ruleset, got %q (len=%d)", rotPW, len(rotPW))
+	}
+
+	// 4. Unsupported file lists supported formats alphabetically + GitHub issues URL.
 	badFile := filepath.Join(dir, "random.txt")
 	_ = os.WriteFile(badFile, []byte("hello world"), 0o600)
 	aBad, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)

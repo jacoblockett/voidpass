@@ -271,8 +271,8 @@ func TestParseImcryptCSV(t *testing.T) {
 	}
 	_ = w.Write(header)
 
-	// Login item with multiple websites (including duplicate host), TOTP, and canonical record_json.
-	loginRecord := `{"created":100,"updated":200,"type":"LOGIN","title":"Bank Personal","archived":false,"email":"me@bank.com","username":"bankuser","password":"imcrypt-pw","passwordCreated":150,"prevPasswords":["old-pw"],"websites":["https://www.bank.example.com/login","https://bank.example.com/portal","https://auth.bank.example.com"],"twoFactorSecret":"JBSWY3DPEHPK3PXP","notes":"checking account"}`
+	// Login item with multiple websites (including duplicate host), TOTP, custom ruleset, TTL, and canonical record_json.
+	loginRecord := `{"created":100,"updated":200,"type":"LOGIN","title":"Bank Personal","archived":false,"email":"me@bank.com","username":"bankuser","password":"imcrypt-pw","passwordCreated":150,"prevPasswords":["old-pw"],"websites":["https://www.bank.example.com/login","https://bank.example.com/portal","https://auth.bank.example.com"],"twoFactorSecret":"JBSWY3DPEHPK3PXP","notes":"checking account","ruleset":{"optional":false,"minLength":16,"maxLength":24,"passwordTTLIncrement":6,"passwordTTLUnit":1,"reuse":false,"charset":"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789","sameCharMax":2,"atMostConstraints":[{"type":"AMC","iterations":4,"charset":"0123456789"}],"atLeastConstraints":[{"type":"ALC","iterations":2,"charset":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"type":"ALC","iterations":2,"charset":"0123456789"}]}}`
 	_ = w.Write([]string{
 		"item", "z-login", "100", "200", "LOGIN", "Bank Personal", "false",
 		"me@bank.com", "bankuser", "imcrypt-pw", "150", `["old-pw"]`,
@@ -305,8 +305,8 @@ func TestParseImcryptCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse Imcrypt CSV failed: %v", err)
 	}
-	if res.Source != "Imcrypt" {
-		t.Fatalf("source = %q, want Imcrypt", res.Source)
+	if res.Source != "Imcrypt" || !res.HasRulesets || !res.HasExpires {
+		t.Fatalf("unexpected Imcrypt metadata: source=%q hasRS=%v hasExp=%v", res.Source, res.HasRulesets, res.HasExpires)
 	}
 	if len(res.Entries) != 2 || len(res.Failed) != 1 {
 		t.Fatalf("got %d entries, %d failed (want 2, 1): entries=%+v failed=%+v", len(res.Entries), len(res.Failed), res.Entries, res.Failed)
@@ -315,8 +315,11 @@ func TestParseImcryptCSV(t *testing.T) {
 		t.Fatalf("unexpected addresses: %q, %q", res.Entries[0].Address, res.Entries[1].Address)
 	}
 	e := res.Entries[0]
-	if e.Name != "Bank Personal" || e.Email != "me@bank.com" || e.Username != "bankuser" || e.SavedPassword != "imcrypt-pw" || e.TOTP != "JBSWY3DPEHPK3PXP" {
+	if e.Name != "Bank Personal" || e.Email != "me@bank.com" || e.Username != "bankuser" || e.SavedPassword != "imcrypt-pw" || e.TOTP != "JBSWY3DPEHPK3PXP" || e.Expires != "6mo" {
 		t.Fatalf("unexpected Imcrypt entry: %+v", e)
+	}
+	if e.Ruleset == nil || e.Ruleset.Length != 16 || len(e.Ruleset.SameCharMaxConstraints) != 1 || e.Ruleset.SameCharMaxConstraints[0].Iterations != 2 || len(e.Ruleset.AtLeastConstraints) != 2 || len(e.Ruleset.AtMostConstraints) != 1 {
+		t.Fatalf("unexpected converted Imcrypt ruleset: %+v", e.Ruleset)
 	}
 	if e.Note != "checking account\nGroup: Finance" {
 		t.Fatalf("Imcrypt note = %q, want %q", e.Note, "checking account\nGroup: Finance")

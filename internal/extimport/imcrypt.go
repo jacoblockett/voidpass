@@ -3,19 +3,44 @@ package extimport
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
+	"sort"
 	"strings"
+
+	"github.com/jacoblockett/voidpass/internal/duration"
+	"github.com/jacoblockett/voidpass/internal/ruleset"
 )
 
+type imcryptConstraint struct {
+	Type       string `json:"type"`
+	Iterations int    `json:"iterations"`
+	Charset    string `json:"charset"`
+}
+
+type imcryptRuleset struct {
+	Optional             bool                `json:"optional"`
+	MinLength            int                 `json:"minLength"`
+	MaxLength            int                 `json:"maxLength"`
+	PasswordTTLIncrement int                 `json:"passwordTTLIncrement"`
+	PasswordTTLUnit      int                 `json:"passwordTTLUnit"`
+	Reuse                bool                `json:"reuse"`
+	Charset              string              `json:"charset"`
+	SameCharMax          int                 `json:"sameCharMax"`
+	AtMostConstraints    []imcryptConstraint `json:"atMostConstraints"`
+	AtLeastConstraints   []imcryptConstraint `json:"atLeastConstraints"`
+}
+
 type imcryptItem struct {
-	Type            string   `json:"type"`
-	Title           string   `json:"title"`
-	Email           string   `json:"email"`
-	Username        string   `json:"username"`
-	Password        string   `json:"password"`
-	Websites        []string `json:"websites"`
-	TwoFactorSecret string   `json:"twoFactorSecret"`
-	Notes           string   `json:"notes"`
+	Type            string         `json:"type"`
+	Title           string         `json:"title"`
+	Email           string         `json:"email"`
+	Username        string         `json:"username"`
+	Password        string         `json:"password"`
+	Websites        []string       `json:"websites"`
+	TwoFactorSecret string         `json:"twoFactorSecret"`
+	Notes           string         `json:"notes"`
+	Ruleset         imcryptRuleset `json:"ruleset"`
 }
 
 type imcryptGroup struct {
@@ -106,6 +131,9 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 				if rawSites := strings.TrimSpace(col(row, "websitesjson")); rawSites != "" {
 					_ = json.Unmarshal([]byte(rawSites), &it.Websites)
 				}
+				if rawRS := strings.TrimSpace(col(row, "rulesetjson")); rawRS != "" {
+					_ = json.Unmarshal([]byte(rawRS), &it.Ruleset)
+				}
 			}
 
 			rec := rawRecord{
@@ -120,6 +148,11 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 			t := strings.ToUpper(strings.TrimSpace(it.Type))
 			if t != "" && t != "LOGIN" {
 				rec.NonLogin = true
+			} else {
+				vpRule, expires, rsErr := convertImcryptRuleset(it.Ruleset)
+				rec.Expires = expires
+				rec.Ruleset = vpRule
+				rec.RulesetErr = rsErr
 			}
 			items = append(items, parsedItem{
 				id:  strings.TrimSpace(col(row, "id")),
@@ -143,4 +176,134 @@ func parseImcryptCSV(r *csv.Reader, headers []string) (*ParseResult, error) {
 	}
 
 	return finalizeRecords("Imcrypt", records), nil
+}
+
+func convertImcryptRuleset(src imcryptRuleset) (*ruleset.Ruleset, string, string) {
+	expires := formatImcryptTTL(src.PasswordTTLIncrement, src.PasswordTTLUnit)
+
+	cleanCharset := ruleset.DedupeString(src.Charset)
+	if cleanCharset == "" || (src.MinLength <= 0 && src.MaxLength <= 0) {
+		return nil, expires, ""
+	}
+
+	// Skip Imcrypt's untouched stock optional default (12 chars, full printable ASCII, no constraints).
+	if src.Optional && src.MinLength == 12 && src.MaxLength == 12 &&
+		sameRuneSet(cleanCharset, ruleset.PresetAlnumSymbols) &&
+		src.SameCharMax == 0 && len(src.AtLeastConstraints) == 0 && len(src.AtMostConstraints) == 0 {
+		return nil, expires, ""
+	}
+
+	length := src.MinLength
+	switch {
+	case src.MinLength > 0 && src.MaxLength > 0:
+		if src.MinLength > src.MaxLength {
+			return nil, expires, "Invalid Imcrypt ruleset"
+		}
+		length = src.MinLength
+		if src.MinLength < src.MaxLength && length < 12 {
+			length = min(12, src.MaxLength)
+		}
+	case src.MaxLength > 0:
+		length = src.MaxLength
+	}
+
+	var atLeast []ruleset.IterationConstraint
+	alcTotal := 0
+	for _, c := range src.AtLeastConstraints {
+		cs := ruleset.DedupeString(c.Charset)
+		if c.Iterations > 0 && cs != "" {
+			atLeast = append(atLeast, ruleset.IterationConstraint{
+				Type:       "ALC",
+				Iterations: c.Iterations,
+				Charset:    cs,
+			})
+			alcTotal += c.Iterations
+		}
+	}
+	if src.MaxLength > 0 && alcTotal > length && alcTotal <= src.MaxLength {
+		length = alcTotal
+	}
+
+	var atMost []ruleset.IterationConstraint
+	for _, c := range src.AtMostConstraints {
+		cs := ruleset.DedupeString(c.Charset)
+		if c.Iterations >= 0 && cs != "" {
+			atMost = append(atMost, ruleset.IterationConstraint{
+				Type:       "AMC",
+				Iterations: c.Iterations,
+				Charset:    cs,
+			})
+		}
+	}
+
+	var scm []ruleset.IterationConstraint
+	if src.SameCharMax > 0 {
+		scm = append(scm, ruleset.IterationConstraint{
+			Type:       "SCM",
+			Iterations: src.SameCharMax,
+			Charset:    cleanCharset,
+		})
+	}
+
+	vpRule := ruleset.Ruleset{
+		Length:                 length,
+		PasswordTTLIncrement:   src.PasswordTTLIncrement,
+		PasswordTTLUnit:        src.PasswordTTLUnit,
+		Charset:                cleanCharset,
+		SameCharMaxConstraints: scm,
+		AtLeastConstraints:     atLeast,
+		AtMostConstraints:      atMost,
+	}
+
+	if err := ruleset.ValidateRuleset(vpRule); err != nil {
+		return nil, expires, "Invalid Imcrypt ruleset"
+	}
+	if err := ruleset.CheckSatisfiable(vpRule); err != nil {
+		return nil, expires, "Unsatisfiable Imcrypt ruleset"
+	}
+
+	// If identical to VoidPass's built-in default ruleset, bind to default ("").
+	if vpRule.CanonicalString() == ruleset.DefaultRuleset().CanonicalString() {
+		return nil, expires, ""
+	}
+	return &vpRule, expires, ""
+}
+
+func formatImcryptTTL(inc, unit int) string {
+	if inc <= 0 {
+		return ""
+	}
+	var suffix string
+	switch unit {
+	case 0:
+		suffix = "d"
+	case 1:
+		suffix = "mo"
+	case 2:
+		suffix = "y"
+	default:
+		return ""
+	}
+	raw := fmt.Sprintf("%d%s", inc, suffix)
+	sp, err := duration.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return sp.String()
+}
+
+func sameRuneSet(a, b string) bool {
+	ra := []rune(a)
+	rb := []rune(b)
+	if len(ra) != len(rb) {
+		return false
+	}
+	sort.Slice(ra, func(i, j int) bool { return ra[i] < ra[j] })
+	sort.Slice(rb, func(i, j int) bool { return rb[i] < rb[j] })
+	for i := range ra {
+		if ra[i] != rb[i] {
+			return false
+		}
+	}
+	return true
 }

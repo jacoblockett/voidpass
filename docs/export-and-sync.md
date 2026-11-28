@@ -46,7 +46,7 @@ vp import vpstore
 - NordPass
 - Proton Pass
 
-VoidPass retains site address, profile name, username, email, saved password, note, and TOTP, appending non-metadata extra columns to the note. Any items that cannot be imported are written to `vp_import_failed.csv` in the same directory as the source file. Because imported logins store fixed passwords on disk, rotate them with `vp <site> --rotate` as soon as possible and delete the unencrypted export file when finished.
+VoidPass retains site address, profile name, username, email, saved password, note, and TOTP, appending non-metadata extra columns to the note. For Imcrypt exports, custom rulesets and password expiration intervals are also imported and bound automatically. Any items that cannot be imported are written to `vp_import_failed.csv` in the same directory as the source file. Because imported logins store fixed passwords on disk, rotate them with `vp <site> --rotate` as soon as possible and delete the unencrypted export file when finished.
 
 ## Multi-Device Sync
 

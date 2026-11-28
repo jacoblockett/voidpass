@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/jacoblockett/voidpass/internal/crypto"
@@ -187,7 +188,14 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 
 	printWarning(a.Stderr, "Storing fixed passwords runs counter to VoidPass's stateless model. This import exists solely as a convenience so you do not have to update every password immediately. Rotate your passwords as soon as possible with \"vp <site> --rotate\" so saved passwords are cleared from disk and replaced with derived passwords.")
 	fmt.Fprintf(a.Stderr, "Detected %s export: %d %s ready to import.\n", parsed.Source, len(parsed.Entries), pluralize(len(parsed.Entries), "login", "logins"))
-	fmt.Fprintln(a.Stderr, "Retained fields: site address, profile name, username, email, saved password, note, and TOTP.")
+	retained := []string{"site address", "profile name", "username", "email", "saved password", "note", "TOTP"}
+	if parsed.HasRulesets {
+		retained = append(retained, "rulesets")
+	}
+	if parsed.HasExpires {
+		retained = append(retained, "expiration intervals")
+	}
+	fmt.Fprintf(a.Stderr, "Retained fields: %s, and %s.\n", strings.Join(retained[:len(retained)-1], ", "), retained[len(retained)-1])
 
 	var masterPW string
 	step := 0
@@ -228,8 +236,25 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		return err
 	}
 
+	if st.Rulesets == nil {
+		st.Rulesets = make(map[string]ruleset.Ruleset)
+	}
+	canonicalToName := make(map[string]string, len(st.Rulesets))
+	existingRSNames := make([]string, 0, len(st.Rulesets))
+	for name := range st.Rulesets {
+		existingRSNames = append(existingRSNames, name)
+	}
+	sort.Strings(existingRSNames)
+	for _, name := range existingRSNames {
+		canon := st.Rulesets[name].CanonicalString()
+		if _, exists := canonicalToName[canon]; !exists {
+			canonicalToName[canon] = name
+		}
+	}
+
 	nowUnix := a.now().Unix()
 	imported := 0
+	rulesetsCreated := 0
 	batchSeen := make(map[string]bool, len(parsed.Entries))
 
 	for _, e := range parsed.Entries {
@@ -261,6 +286,20 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 			}
 		}
 
+		boundRuleset := ""
+		if e.Ruleset != nil {
+			canon := e.Ruleset.CanonicalString()
+			if existingName, ok := canonicalToName[canon]; ok {
+				boundRuleset = existingName
+			} else {
+				rsName := uniqueImportedRulesetName(st.Rulesets, parsed.Source, e.Address)
+				st.Rulesets[rsName] = *e.Ruleset
+				canonicalToName[canon] = rsName
+				boundRuleset = rsName
+				rulesetsCreated++
+			}
+		}
+
 		var rotSalt [crypto.RotSaltSize]byte
 		if err := crypto.RandomBytes(rotSalt[:]); err != nil {
 			return err
@@ -269,6 +308,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		lid := kr.Primary.LookupID(rowKey)
 		payload := crypto.EnvelopePayload{
 			SiteTag:       kr.Primary.SiteTag(e.Address),
+			Expires:       e.Expires,
 			Name:          e.Name,
 			Username:      e.Username,
 			Email:         e.Email,
@@ -276,7 +316,7 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 			Note:          e.Note,
 			TOTP:          e.TOTP,
 		}
-		if err := st.UpsertSiteDeferredChaff(kr, lid, rotSalt, nowUnix, "", payload); err != nil {
+		if err := st.UpsertSiteDeferredChaff(kr, lid, rotSalt, nowUnix, boundRuleset, payload); err != nil {
 			return err
 		}
 		batchSeen[rowKey] = true
@@ -292,21 +332,64 @@ func (a *App) importExternalExport(inFile string, parsed *extimport.ParseResult,
 		}
 	}
 
+	summary := fmt.Sprintf("Imported %d %s", imported, pluralize(imported, "site profile", "site profiles"))
+	if rulesetsCreated > 0 {
+		summary += fmt.Sprintf(" and %d %s", rulesetsCreated, pluralize(rulesetsCreated, "ruleset", "rulesets"))
+	}
 	if len(failed) > 0 {
 		failedPath, err := extimport.WriteFailedCSV(filepath.Dir(inFile), failed)
 		if err != nil {
 			return fmt.Errorf("write failed import report: %w", err)
 		}
-		fmt.Fprintf(a.Stdout, "Imported %d %s. %d %s failed; see %s.\n",
-			imported, pluralize(imported, "site profile", "site profiles"),
+		fmt.Fprintf(a.Stdout, "%s. %d %s failed; see %s.\n",
+			summary,
 			len(failed), pluralize(len(failed), "item", "items"),
 			failedPath,
 		)
 	} else {
-		fmt.Fprintf(a.Stdout, "Imported %d %s.\n", imported, pluralize(imported, "site profile", "site profiles"))
+		fmt.Fprintf(a.Stdout, "%s.\n", summary)
 	}
 	fmt.Fprintln(a.Stderr, "Delete the unencrypted export file when you are finished.")
 	return nil
+}
+
+func uniqueImportedRulesetName(existing map[string]ruleset.Ruleset, source, addr string) string {
+	prefix := slugify(source)
+	if prefix == "" {
+		prefix = "imported"
+	}
+	hostSlug := slugify(addr)
+	base := prefix
+	if hostSlug != "" {
+		base = prefix + "-" + hostSlug
+	}
+	if len(base) > store.RulesetNameMaxBytes-6 {
+		base = strings.TrimRight(base[:store.RulesetNameMaxBytes-6], "-")
+	}
+	if _, taken := existing[base]; !taken {
+		return base
+	}
+	for i := 2; ; i++ {
+		cand := fmt.Sprintf("%s-%d", base, i)
+		if _, taken := existing[cand]; !taken {
+			return cand
+		}
+	}
+}
+
+func slugify(s string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.TrimRight(b.String(), "-")
 }
 
 func pluralize(n int, singular, plural string) string {
