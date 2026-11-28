@@ -194,15 +194,18 @@
     "portability-export-import": {
       "id": "portability-export-import",
       "title": "Export, Import \u0026 Blind Sync",
-      "body": "Implemented in internal/cli/{commands_transfer,pathutil}.go and internal/store/store.go. CLI syntax is simply 'vp export [directory]' with zero flags: exports the full store as 'vpstore' in CWD by default, or into [directory]/vpstore (creating missing directories automatically; paths with a real file extension name the target file directly). Interactive Manage store menu offers Export store, Import store, and Open in explorer. vp import runs blind without master password and prints 'Done.' on success.",
+      "body": "vp export [directory] writes ./vpstore in CWD (or \u003cdir\u003e/vpstore for extensionless paths, creating missing parent dirs via ensureParentDir; explicit filenames with extensions honored). No flags on export. vp import \u003cfile\u003e [--overwrite] performs passwordless blind-merge and prints plain 'Done.'. Supports merging both shared-salt stores and independently initialized stores (different global_salts) via optional ExtraSalts trailer (FlagHasExtraSalts=1\u003c\u003c1, backward compatible with v1 single-salt files) and parallel Store.DeriveKeyring. Overlapping profiles across salts deduplicate by newest RotatedAt; writes/rotates migrate rows to primary salt and chaff duplicates; wrong master passwords still cannot decrypt any imported rows.",
       "keywords": [
         "atomic-write",
         "backup",
         "blind-merge",
         "chaff",
+        "cross-salt",
         "cwd-default",
         "export",
         "import",
+        "keyring",
+        "multi-salt",
         "path-validation",
         "portability",
         "sync"
@@ -212,7 +215,7 @@
         "internal/cli/commands_transfer.go",
         "internal/store/store.go"
       ],
-      "updated_at": "2026-11-27T20:34:21Z"
+      "updated_at": "2026-11-28T01:50:29Z"
     },
     "project-overview": {
       "id": "project-overview",

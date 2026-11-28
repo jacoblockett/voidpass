@@ -120,7 +120,7 @@ func (a *App) cmdCreateSite(args []string) error {
 		payload        crypto.EnvelopePayload
 		boundRuleset   string
 		masterPW       string
-		keys           *crypto.StoreKeys
+		kr             *store.Keyring
 		lid            [crypto.LookupIDSize]byte
 		label          string
 	)
@@ -268,17 +268,17 @@ func (a *App) cmdCreateSite(args []string) error {
 				return err
 			}
 
-			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			kr, err = st.DeriveKeyring(masterPW)
 			if err != nil {
 				return err
 			}
 
 			rowKey := normalize.RowKey(normAddr, payload.Name, payload.Username, payload.Email)
-			lid = keys.LookupID(rowKey)
+			lid = kr.Primary.LookupID(rowKey)
 			primary := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
 			label = normalize.DisplayLabel(normAddr, primary)
 
-			if _, _, exists := st.FindRow(lid); exists {
+			if st.HasRowForKey(kr, rowKey) {
 				if interactiveEditor {
 					editorErr = fmt.Sprintf("A site profile for %s already exists.", label)
 					step = 1
@@ -290,13 +290,13 @@ func (a *App) cmdCreateSite(args []string) error {
 		}
 	}
 
-	payload.SiteTag = keys.SiteTag(normAddr)
+	payload.SiteTag = kr.Primary.SiteTag(normAddr)
 
 	var rotSalt [crypto.RotSaltSize]byte
 	if err := crypto.RandomBytes(rotSalt[:]); err != nil {
 		return err
 	}
-	if err := st.UpsertSite(keys, lid, rotSalt, a.now().Unix(), boundRuleset, payload); err != nil {
+	if err := st.UpsertSite(kr, lid, rotSalt, a.now().Unix(), boundRuleset, payload); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {
@@ -330,7 +330,7 @@ func (a *App) cmdGetSite(args []string) error {
 		normAddr        string
 		st              *store.Store
 		exists          bool
-		keys            *crypto.StoreKeys
+		kr              *store.Keyring
 		row             *store.Row
 		payload         crypto.EnvelopePayload
 		found           bool
@@ -384,7 +384,7 @@ func (a *App) cmdGetSite(args []string) error {
 			if err != nil {
 				return err
 			}
-			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			kr, err = st.DeriveKeyring(masterPW)
 			if err != nil {
 				return err
 			}
@@ -392,7 +392,7 @@ func (a *App) cmdGetSite(args []string) error {
 
 		case 2:
 			a.setBackEnabled(true)
-			_, _, row, payload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+			_, _, row, payload, _, found, err = a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
 			if errors.Is(err, ui.ErrBack) {
 				step = 1
 				continue
@@ -493,11 +493,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 		explicitAccount string
 		normAddr        string
 		masterPW        string
-		keys            *crypto.StoreKeys
+		kr              *store.Keyring
 		oldCredSeed     string
 		oldPrimary      string
+		oldRowKey       string
 		existingRow     *store.Row
 		oldPayload      crypto.EnvelopePayload
+		dupIDs          [][crypto.LookupIDSize]byte
 		rotSalt         [crypto.RotSaltSize]byte
 		rotatedAt       int64
 		boundRuleset    string
@@ -552,7 +554,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 			if err != nil {
 				return err
 			}
-			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			kr, err = st.DeriveKeyring(masterPW)
 			if err != nil {
 				return err
 			}
@@ -561,18 +563,20 @@ func (a *App) cmdUpdateSite(args []string) error {
 		case 2:
 			oldCredSeed = explicitAccount
 			oldPrimary = explicitAccount
+			oldRowKey = ""
 			existingRow = nil
 			oldPayload = crypto.EnvelopePayload{}
+			dupIDs = nil
 			found = false
 			promptedAccount = false
 			boundRuleset = ""
 			payload = crypto.EnvelopePayload{}
 			if exists {
-				if explicitAccount == "" && len(st.FindSitesByAddress(keys, normAddr)) > 1 {
+				if explicitAccount == "" && len(st.FindSitesByAddress(kr, normAddr)) > 1 {
 					promptedAccount = true
 				}
 				a.setBackEnabled(true)
-				oldCredSeed, oldPrimary, existingRow, oldPayload, found, err = a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+				oldCredSeed, oldPrimary, existingRow, oldPayload, dupIDs, found, err = a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
 				if errors.Is(err, ui.ErrBack) {
 					step = 1
 					continue
@@ -585,6 +589,7 @@ func (a *App) cmdUpdateSite(args []string) error {
 					rotatedAt = existingRow.RotatedAt
 					boundRuleset = existingRow.Ruleset
 					payload = oldPayload
+					oldRowKey = normalize.RowKey(normAddr, oldPayload.Name, oldPayload.Username, oldPayload.Email)
 				}
 			}
 			if !found {
@@ -757,13 +762,13 @@ func (a *App) cmdUpdateSite(args []string) error {
 
 			newCredSeed = normalize.CredentialSeed(payload.Username, payload.Email)
 			rowKey := normalize.RowKey(normAddr, payload.Name, payload.Username, payload.Email)
-			newLID = keys.LookupID(rowKey)
+			newLID = kr.Primary.LookupID(rowKey)
 			newPrimary := normalize.PrimaryIdentifier(payload.Name, payload.Username, payload.Email)
 			label = normalize.DisplayLabel(normAddr, newPrimary)
 
 			// Prevent silently overwriting a different existing profile on the same site.
-			if found && existingRow != nil && existingRow.LookupID != newLID {
-				if _, _, collision := st.FindRow(newLID); collision {
+			if found && existingRow != nil && oldRowKey != rowKey {
+				if st.HasRowForKey(kr, rowKey) {
 					if interactiveEditor {
 						editorErr = fmt.Sprintf("A site profile for %s already exists.", label)
 						continue
@@ -815,14 +820,17 @@ func (a *App) cmdUpdateSite(args []string) error {
 		}
 	}
 
-	payload.SiteTag = keys.SiteTag(normAddr)
+	payload.SiteTag = kr.Primary.SiteTag(normAddr)
 
+	if err := st.ChaffDuplicates(kr, dupIDs); err != nil {
+		return err
+	}
 	if found && existingRow != nil && existingRow.LookupID != newLID {
-		if err := st.ReplaceSiteKey(keys, existingRow.LookupID, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+		if err := st.ReplaceSiteKey(kr, existingRow.LookupID, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 			return err
 		}
 	} else {
-		if err := st.UpsertSite(keys, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
+		if err := st.UpsertSite(kr, newLID, rotSalt, rotatedAt, boundRuleset, payload); err != nil {
 			return err
 		}
 	}
@@ -881,13 +889,14 @@ func (a *App) cmdDeleteSite(args []string) error {
 		st              *store.Store
 		storePath       string
 		exists          bool
-		keys            *crypto.StoreKeys
+		kr              *store.Keyring
 		err             error
 	)
 
 	type deleteTarget struct {
-		lid   [crypto.LookupIDSize]byte
-		label string
+		lid    [crypto.LookupIDSize]byte
+		dupIDs [][crypto.LookupIDSize]byte
+		label  string
 	}
 	var targets []deleteTarget
 
@@ -938,7 +947,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 			if err != nil {
 				return err
 			}
-			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			kr, err = st.DeriveKeyring(masterPW)
 			if err != nil {
 				return err
 			}
@@ -947,7 +956,7 @@ func (a *App) cmdDeleteSite(args []string) error {
 		case 2:
 			targets = nil
 			if explicitAccount != "" {
-				_, primary, row, _, found, err := a.resolveSiteSelection(st, keys, normAddr, explicitAccount, false)
+				_, primary, row, _, dups, found, err := a.resolveSiteSelection(st, kr, normAddr, explicitAccount, false)
 				if errors.Is(err, ui.ErrBack) {
 					step = 1
 					continue
@@ -959,14 +968,15 @@ func (a *App) cmdDeleteSite(args []string) error {
 					return noticef("no site info stored for %s", normalize.DisplayLabel(normAddr, explicitAccount))
 				}
 				targets = append(targets, deleteTarget{
-					lid:   row.LookupID,
-					label: normalize.DisplayLabel(normAddr, primary),
+					lid:    row.LookupID,
+					dupIDs: dups,
+					label:  normalize.DisplayLabel(normAddr, primary),
 				})
 				step = 3
 				continue
 			}
 
-			matches := st.FindSitesByAddress(keys, normAddr)
+			matches := st.FindSitesByAddress(kr, normAddr)
 			if len(matches) == 0 {
 				return noticef("no site info stored for %s", normAddr)
 			}
@@ -974,8 +984,9 @@ func (a *App) cmdDeleteSite(args []string) error {
 				m := matches[0]
 				primary := normalize.PrimaryIdentifier(m.Payload.Name, m.Payload.Username, m.Payload.Email)
 				targets = append(targets, deleteTarget{
-					lid:   m.Row.LookupID,
-					label: normalize.DisplayLabel(normAddr, primary),
+					lid:    m.Row.LookupID,
+					dupIDs: m.DuplicateIDs,
+					label:  normalize.DisplayLabel(normAddr, primary),
 				})
 				step = 3
 				continue
@@ -1016,8 +1027,9 @@ func (a *App) cmdDeleteSite(args []string) error {
 				m := byOption[opt]
 				primary := normalize.PrimaryIdentifier(m.Payload.Name, m.Payload.Username, m.Payload.Email)
 				targets = append(targets, deleteTarget{
-					lid:   m.Row.LookupID,
-					label: normalize.DisplayLabel(normAddr, primary),
+					lid:    m.Row.LookupID,
+					dupIDs: m.DuplicateIDs,
+					label:  normalize.DisplayLabel(normAddr, primary),
 				})
 			}
 			step = 3
@@ -1026,8 +1038,11 @@ func (a *App) cmdDeleteSite(args []string) error {
 
 	deletedCount := 0
 	for _, tgt := range targets {
-		deleted, err := st.DeleteSite(keys, tgt.lid)
+		deleted, err := st.DeleteSite(kr, tgt.lid)
 		if err != nil {
+			return err
+		}
+		if err := st.ChaffDuplicates(kr, tgt.dupIDs); err != nil {
 			return err
 		}
 		if deleted {

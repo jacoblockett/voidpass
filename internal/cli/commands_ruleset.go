@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jacoblockett/voidpass/internal/crypto"
 	"github.com/jacoblockett/voidpass/internal/ruleset"
 	"github.com/jacoblockett/voidpass/internal/store"
 	"github.com/jacoblockett/voidpass/internal/ui"
@@ -270,7 +269,7 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 		updated     ruleset.Ruleset
 		builderSeed *ruleset.Ruleset
 		masterPW    string
-		keys        *crypto.StoreKeys
+		kr          *store.Keyring
 		refs        int
 	)
 
@@ -384,11 +383,11 @@ func (a *App) cmdUpdateRuleset(args []string) error {
 			if err != nil {
 				return err
 			}
-			keys, err = crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+			kr, err = st.DeriveKeyring(masterPW)
 			if err != nil {
 				return err
 			}
-			refs = st.CountRealRulesetRefs(keys, name)
+			refs = st.CountRealRulesetRefs(kr, name)
 			if refs > 0 {
 				step = 3
 			} else {
@@ -491,22 +490,22 @@ func (a *App) cmdDeleteRuleset(args []string) error {
 			step = 2
 		}
 	}
-	keys, err := crypto.DeriveStoreKeys(masterPW, st.Header.GlobalSalt[:], st.Header.Argon2)
+	kr, err := st.DeriveKeyring(masterPW)
 	if err != nil {
 		return err
 	}
 
-	refs := st.CountRealRulesetRefs(keys, name)
+	refs := st.CountRealRulesetRefs(kr, name)
 	if refs > 0 && !force {
 		return noticef("cannot delete ruleset %q: %d active site(s) still reference it (pass --force to revert them to default)", name, refs)
 	}
 
-	cleared, err := st.ClearRealRulesetRefs(keys, name)
+	cleared, err := st.ClearRealRulesetRefs(kr, name)
 	if err != nil {
 		return err
 	}
 	delete(st.Rulesets, name)
-	if err := st.MutateChaff(keys); err != nil {
+	if err := st.MutateChaff(kr); err != nil {
 		return err
 	}
 	if err := st.Save(storePath); err != nil {

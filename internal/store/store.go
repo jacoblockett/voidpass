@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jacoblockett/voidpass/internal/crypto"
@@ -26,15 +27,40 @@ const (
 	HeaderSize          = 32
 	RulesetNameMaxBytes = 64
 	RowSize             = crypto.LookupIDSize + crypto.RotSaltSize + 8 + RulesetNameMaxBytes + crypto.NonceSize + crypto.EnvelopeCiphertextSize // 1184 bytes
+	SaltEntrySize       = crypto.SaltSize + 4 + 4 + 1                                                                                        // 25 bytes
 	DefaultInitialChaff = 500
 
-	FlagRulesetsOnly uint8 = 1 << 0
+	FlagRulesetsOnly  uint8 = 1 << 0
+	FlagHasExtraSalts uint8 = 1 << 1
 )
 
 var (
-	ErrDifferentGlobalSalt = errors.New("cannot blind-merge stores initialized with different global salts; bootstrap secondary devices with `vp import` or export with `--rulesets-only`")
-	ErrCorruptStore        = errors.New("corrupt or unsupported voidpass store file")
+	ErrCorruptStore = errors.New("corrupt or unsupported voidpass store file")
 )
+
+// SaltEntry holds a store's global_salt and its Argon2id parameters.
+type SaltEntry struct {
+	GlobalSalt [crypto.SaltSize]byte
+	Argon2     crypto.Argon2Params
+}
+
+// Keyring holds derived StoreKeys for a store's primary salt and any merged
+// ExtraSalts. Primary is always All[0] when non-empty.
+type Keyring struct {
+	Primary *crypto.StoreKeys
+	All     []*crypto.StoreKeys
+}
+
+// SingleKeyring wraps a single StoreKeys into a Keyring.
+func SingleKeyring(keys *crypto.StoreKeys) *Keyring {
+	if keys == nil {
+		return nil
+	}
+	return &Keyring{
+		Primary: keys,
+		All:     []*crypto.StoreKeys{keys},
+	}
+}
 
 // Header is the plaintext file header prepended to every store and export.
 type Header struct {
@@ -56,9 +82,62 @@ type Row struct {
 
 // Store holds an in-memory VoidPass store backed by a self-contained flat binary.
 type Store struct {
-	Header   Header
-	Rulesets map[string]ruleset.Ruleset
-	Rows     []Row
+	Header     Header
+	ExtraSalts []SaltEntry
+	Rulesets   map[string]ruleset.Ruleset
+	Rows       []Row
+}
+
+// DeriveKeyring derives StoreKeys for the primary salt and any ExtraSalts
+// (in parallel when multiple salts are present).
+func (s *Store) DeriveKeyring(masterPassword string) (*Keyring, error) {
+	entries := make([]SaltEntry, 0, 1+len(s.ExtraSalts))
+	entries = append(entries, SaltEntry{
+		GlobalSalt: s.Header.GlobalSalt,
+		Argon2:     s.Header.Argon2,
+	})
+	entries = append(entries, s.ExtraSalts...)
+
+	if len(entries) == 1 {
+		k, err := crypto.DeriveStoreKeys(masterPassword, entries[0].GlobalSalt[:], entries[0].Argon2)
+		if err != nil {
+			return nil, err
+		}
+		return SingleKeyring(k), nil
+	}
+
+	all := make([]*crypto.StoreKeys, len(entries))
+	errs := make([]error, len(entries))
+	var wg sync.WaitGroup
+	for i, e := range entries {
+		wg.Add(1)
+		go func(idx int, ent SaltEntry) {
+			defer wg.Done()
+			all[idx], errs[idx] = crypto.DeriveStoreKeys(masterPassword, ent.GlobalSalt[:], ent.Argon2)
+		}(i, e)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &Keyring{
+		Primary: all[0],
+		All:     all,
+	}, nil
+}
+
+func (s *Store) addExtraSalt(entry SaltEntry) {
+	if entry.GlobalSalt == s.Header.GlobalSalt {
+		return
+	}
+	for _, existing := range s.ExtraSalts {
+		if existing.GlobalSalt == entry.GlobalSalt {
+			return
+		}
+	}
+	s.ExtraSalts = append(s.ExtraSalts, entry)
 }
 
 // DefaultPath resolves ~/.voidpass/store via os.UserHomeDir(), respecting
@@ -147,7 +226,18 @@ func (s *Store) Encode() ([]byte, error) {
 		return nil, fmt.Errorf("marshal rulesets: %w", err)
 	}
 
-	totalSize := HeaderSize + 4 + len(rsJSON) + 4 + len(s.Rows)*RowSize
+	flags := s.Header.Flags
+	if len(s.ExtraSalts) > 0 {
+		flags |= FlagHasExtraSalts
+	} else {
+		flags &^= FlagHasExtraSalts
+	}
+
+	extraBytes := 0
+	if len(s.ExtraSalts) > 0 {
+		extraBytes = 2 + len(s.ExtraSalts)*SaltEntrySize
+	}
+	totalSize := HeaderSize + 4 + len(rsJSON) + 4 + len(s.Rows)*RowSize + extraBytes
 	buf := bytes.NewBuffer(make([]byte, 0, totalSize))
 
 	// Header (32 bytes)
@@ -157,7 +247,7 @@ func (s *Store) Encode() ([]byte, error) {
 	_ = binary.Write(buf, binary.BigEndian, s.Header.Argon2.Memory)
 	_ = binary.Write(buf, binary.BigEndian, s.Header.Argon2.Iterations)
 	buf.WriteByte(s.Header.Argon2.Threads)
-	buf.WriteByte(s.Header.Flags)
+	buf.WriteByte(flags)
 
 	// Rulesets
 	_ = binary.Write(buf, binary.BigEndian, uint32(len(rsJSON)))
@@ -179,6 +269,17 @@ func (s *Store) Encode() ([]byte, error) {
 		buf.Write(nameBuf[:])
 		buf.Write(row.Nonce[:])
 		buf.Write(row.Envelope[:])
+	}
+
+	// Optional merged extra salts trailer (only written when FlagHasExtraSalts is set)
+	if len(s.ExtraSalts) > 0 {
+		_ = binary.Write(buf, binary.BigEndian, uint16(len(s.ExtraSalts)))
+		for _, es := range s.ExtraSalts {
+			buf.Write(es.GlobalSalt[:])
+			_ = binary.Write(buf, binary.BigEndian, es.Argon2.Memory)
+			_ = binary.Write(buf, binary.BigEndian, es.Argon2.Iterations)
+			buf.WriteByte(es.Argon2.Threads)
+		}
 	}
 
 	return buf.Bytes(), nil
@@ -223,7 +324,7 @@ func Decode(data []byte) (*Store, error) {
 
 	rowCount := int(binary.BigEndian.Uint32(data[off : off+4]))
 	off += 4
-	if off+rowCount*RowSize != len(data) {
+	if rowCount < 0 || off+rowCount*RowSize > len(data) {
 		return nil, ErrCorruptStore
 	}
 
@@ -245,10 +346,39 @@ func Decode(data []byte) (*Store, error) {
 		rows[i] = row
 	}
 
+	var extraSalts []SaltEntry
+	if (hdr.Flags & FlagHasExtraSalts) != 0 {
+		if off+2 > len(data) {
+			return nil, ErrCorruptStore
+		}
+		extraCount := int(binary.BigEndian.Uint16(data[off : off+2]))
+		off += 2
+		if off+extraCount*SaltEntrySize != len(data) {
+			return nil, ErrCorruptStore
+		}
+		stTmp := &Store{Header: hdr}
+		for range extraCount {
+			var es SaltEntry
+			copy(es.GlobalSalt[:], data[off:off+crypto.SaltSize])
+			off += crypto.SaltSize
+			es.Argon2.Memory = binary.BigEndian.Uint32(data[off : off+4])
+			off += 4
+			es.Argon2.Iterations = binary.BigEndian.Uint32(data[off : off+4])
+			off += 4
+			es.Argon2.Threads = data[off]
+			off++
+			stTmp.addExtraSalt(es)
+		}
+		extraSalts = stTmp.ExtraSalts
+	} else if off != len(data) {
+		return nil, ErrCorruptStore
+	}
+
 	return &Store{
-		Header:   hdr,
-		Rulesets: rulesets,
-		Rows:     rows,
+		Header:     hdr,
+		ExtraSalts: extraSalts,
+		Rulesets:   rulesets,
+		Rows:       rows,
 	}, nil
 }
 
@@ -303,16 +433,16 @@ func (s *Store) assemblePayload(keys *crypto.StoreKeys, primaryID [crypto.Lookup
 
 // collectContinuationIDs returns the lookup IDs of all continuation chunks
 // linked after primaryID (excluding primaryID itself).
-func (s *Store) collectContinuationIDs(keys *crypto.StoreKeys, primaryID [crypto.LookupIDSize]byte) [][crypto.LookupIDSize]byte {
-	if keys == nil {
+func (s *Store) collectContinuationIDs(kr *Keyring, primaryID [crypto.LookupIDSize]byte) [][crypto.LookupIDSize]byte {
+	if kr == nil || len(kr.All) == 0 {
 		return nil
 	}
 	_, row, ok := s.FindRow(primaryID)
 	if !ok {
 		return nil
 	}
-	frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(primaryID), row.Nonce, primaryID)
-	if err != nil || !frame.HasNext {
+	keys, frame, ok := openRowWithKeyring(kr, row)
+	if !ok || !frame.HasNext {
 		return nil
 	}
 
@@ -339,8 +469,8 @@ func (s *Store) collectContinuationIDs(keys *crypto.StoreKeys, primaryID [crypto
 	return ids
 }
 
-func (s *Store) chaffContinuationChain(keys *crypto.StoreKeys, primaryID [crypto.LookupIDSize]byte) error {
-	contIDs := s.collectContinuationIDs(keys, primaryID)
+func (s *Store) chaffContinuationChain(kr *Keyring, primaryID [crypto.LookupIDSize]byte) error {
+	contIDs := s.collectContinuationIDs(kr, primaryID)
 	if len(contIDs) == 0 {
 		return nil
 	}
@@ -357,57 +487,155 @@ func (s *Store) chaffContinuationChain(keys *crypto.StoreKeys, primaryID [crypto
 	return nil
 }
 
+// HasRowForKey returns true if any salt in kr already has a row stored for rawKey.
+func (s *Store) HasRowForKey(kr *Keyring, rawKey string) bool {
+	if kr == nil {
+		return false
+	}
+	for _, k := range kr.All {
+		if _, _, ok := s.FindRow(k.LookupID(rawKey)); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadSite finds and decrypts the site row (and any continuation chunks) for lookupID.
 // Returns found=false if absent.
-func (s *Store) ReadSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte) (*Row, crypto.EnvelopePayload, bool, error) {
+func (s *Store) ReadSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (*Row, crypto.EnvelopePayload, bool, error) {
 	_, row, ok := s.FindRow(lookupID)
 	if !ok {
 		return nil, crypto.EnvelopePayload{}, false, nil
 	}
-	frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(lookupID), row.Nonce, lookupID)
-	if err != nil {
-		return nil, crypto.EnvelopePayload{}, true, err
+	if kr == nil || len(kr.All) == 0 {
+		return nil, crypto.EnvelopePayload{}, true, crypto.ErrEnvelopeAuth
 	}
-	if frame.IsContinuation {
+	var lastErr error
+	for _, k := range kr.All {
+		frame, err := crypto.OpenEnvelopeFrame(row.Envelope, k.RowKey(lookupID), row.Nonce, lookupID)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if frame.IsContinuation {
+			return nil, crypto.EnvelopePayload{}, false, nil
+		}
+		payload, err := s.assemblePayload(k, lookupID, frame)
+		if err != nil {
+			return nil, crypto.EnvelopePayload{}, true, err
+		}
+		return row, payload, true, nil
+	}
+	return nil, crypto.EnvelopePayload{}, true, lastErr
+}
+
+// ReadSiteByKey checks every salt in kr for a legacy O(1) lookup by rawKey,
+// returning the newest authenticated match (if any).
+func (s *Store) ReadSiteByKey(kr *Keyring, rawKey string) (*Row, crypto.EnvelopePayload, bool, error) {
+	if kr == nil || len(kr.All) == 0 {
 		return nil, crypto.EnvelopePayload{}, false, nil
 	}
-	payload, err := s.assemblePayload(keys, lookupID, frame)
-	if err != nil {
-		return nil, crypto.EnvelopePayload{}, true, err
+	var (
+		bestRow     *Row
+		bestPayload crypto.EnvelopePayload
+		foundAny    bool
+		firstErr    error
+	)
+	for _, k := range kr.All {
+		lid := k.LookupID(rawKey)
+		row, payload, found, err := s.ReadSite(SingleKeyring(k), lid)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !found {
+			continue
+		}
+		if !foundAny || row.RotatedAt > bestRow.RotatedAt {
+			r := *row
+			bestRow = &r
+			bestPayload = payload
+			foundAny = true
+		}
 	}
-	return row, payload, true, nil
+	if foundAny {
+		return bestRow, bestPayload, true, nil
+	}
+	if firstErr != nil {
+		return nil, crypto.EnvelopePayload{}, true, firstErr
+	}
+	return nil, crypto.EnvelopePayload{}, false, nil
 }
 
-// SiteMatch pairs a stored row with its decrypted envelope payload.
+// SiteMatch pairs a stored row with its decrypted envelope payload and any
+// older duplicate LookupIDs for the exact same profile from other merged salts.
 type SiteMatch struct {
-	Row     Row
-	Payload crypto.EnvelopePayload
+	Row          Row
+	Payload      crypto.EnvelopePayload
+	DuplicateIDs [][crypto.LookupIDSize]byte
 }
 
-// FindSitesByAddress scans authenticated real primary envelopes in memory and
-// returns all stored profiles belonging to normalizedAddress using its one-way
-// SiteTag (plus any legacy default row matching LookupID(normalizedAddress)).
-func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress string) []SiteMatch {
-	if keys == nil || len(s.Rows) == 0 {
+// FindSitesByAddress scans authenticated real primary envelopes across all salts
+// in kr and returns all stored profiles belonging to normalizedAddress using its
+// one-way SiteTag (plus any legacy default row matching LookupID(normalizedAddress)).
+// Overlapping identical profiles across merged salts are deduplicated by newest RotatedAt.
+func (s *Store) FindSitesByAddress(kr *Keyring, normalizedAddress string) []SiteMatch {
+	if kr == nil || len(kr.All) == 0 || len(s.Rows) == 0 {
 		return nil
 	}
-	wantTag := keys.SiteTag(normalizedAddress)
-	defaultLID := keys.LookupID(normalizedAddress)
 
-	var matches []SiteMatch
+	wantTags := make([]string, len(kr.All))
+	defaultLIDs := make([][crypto.LookupIDSize]byte, len(kr.All))
+	for i, k := range kr.All {
+		wantTags[i] = k.SiteTag(normalizedAddress)
+		defaultLIDs[i] = k.LookupID(normalizedAddress)
+	}
+
+	type candidate struct {
+		match    SiteMatch
+		keyOrder int
+	}
+	byProfile := make(map[string]*candidate)
+
 	for i := range s.Rows {
 		row := s.Rows[i]
-		frame, err := crypto.OpenEnvelopeFrame(row.Envelope, keys.RowKey(row.LookupID), row.Nonce, row.LookupID)
-		if err != nil || frame.IsContinuation {
-			continue
+		for ki, k := range kr.All {
+			frame, err := crypto.OpenEnvelopeFrame(row.Envelope, k.RowKey(row.LookupID), row.Nonce, row.LookupID)
+			if err != nil {
+				continue
+			}
+			if frame.IsContinuation {
+				break
+			}
+			payload, err := s.assemblePayload(k, row.LookupID, frame)
+			if err != nil {
+				break
+			}
+			if payload.SiteTag == wantTags[ki] || (payload.SiteTag == "" && row.LookupID == defaultLIDs[ki]) {
+				pkey := normalize.RowKey(normalizedAddress, payload.Name, payload.Username, payload.Email)
+				cur, exists := byProfile[pkey]
+				if !exists {
+					byProfile[pkey] = &candidate{
+						match:    SiteMatch{Row: row, Payload: payload},
+						keyOrder: ki,
+					}
+				} else if row.RotatedAt > cur.match.Row.RotatedAt || (row.RotatedAt == cur.match.Row.RotatedAt && ki < cur.keyOrder) {
+					dups := append(cur.match.DuplicateIDs, cur.match.Row.LookupID)
+					cur.match = SiteMatch{Row: row, Payload: payload, DuplicateIDs: dups}
+					cur.keyOrder = ki
+				} else {
+					cur.match.DuplicateIDs = append(cur.match.DuplicateIDs, row.LookupID)
+				}
+			}
+			break
 		}
-		payload, err := s.assemblePayload(keys, row.LookupID, frame)
-		if err != nil {
-			continue
-		}
-		if payload.SiteTag == wantTag || (payload.SiteTag == "" && row.LookupID == defaultLID) {
-			matches = append(matches, SiteMatch{Row: row, Payload: payload})
-		}
+	}
+
+	matches := make([]SiteMatch, 0, len(byProfile))
+	for _, c := range byProfile {
+		matches = append(matches, c.match)
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
@@ -420,32 +648,53 @@ func (s *Store) FindSitesByAddress(keys *crypto.StoreKeys, normalizedAddress str
 
 // ReplaceSiteKey atomically replaces an existing site's old lookup_id row (and
 // any linked continuation chunks) with fresh chaff and writes the updated site
-// at newLookupID.
-func (s *Store) ReplaceSiteKey(keys *crypto.StoreKeys, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+// at newLookupID under kr.Primary.
+func (s *Store) ReplaceSiteKey(kr *Keyring, oldLookupID, newLookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
 	if oldLookupID != newLookupID {
-		if err := s.chaffContinuationChain(keys, oldLookupID); err != nil {
+		if err := s.chaffRowAndChain(kr, oldLookupID); err != nil {
 			return err
 		}
-		if idx, _, ok := s.FindRow(oldLookupID); ok {
-			chaff, err := newChaffRow(s.plausibleRulesetNames())
-			if err != nil {
-				return err
-			}
-			s.Rows[idx] = chaff
+	}
+	return s.UpsertSite(kr, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
+}
+
+func (s *Store) chaffRowAndChain(kr *Keyring, lookupID [crypto.LookupIDSize]byte) error {
+	if err := s.chaffContinuationChain(kr, lookupID); err != nil {
+		return err
+	}
+	if idx, _, ok := s.FindRow(lookupID); ok {
+		chaff, err := newChaffRow(s.plausibleRulesetNames())
+		if err != nil {
+			return err
+		}
+		s.Rows[idx] = chaff
+	}
+	return nil
+}
+
+// ChaffDuplicates overwrites any duplicate LookupIDs (and their continuation
+// chains) from older merged salts with fresh chaff.
+func (s *Store) ChaffDuplicates(kr *Keyring, dupIDs [][crypto.LookupIDSize]byte) error {
+	for _, id := range dupIDs {
+		if err := s.chaffRowAndChain(kr, id); err != nil {
+			return err
 		}
 	}
-	return s.UpsertSite(keys, newLookupID, rotSalt, rotatedAt, rulesetName, payload)
+	return nil
 }
 
 // UpsertSite compresses and encrypts payload into one or more uniform 1,184-byte
-// rows (chaining continuation chunks when needed), chaffs any stale continuation
-// rows, and mutates 5-10% of verified chaff rows.
-func (s *Store) UpsertSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+// rows under kr.Primary (chaining continuation chunks when needed), chaffs any
+// stale continuation rows, and mutates 5-10% of verified chaff rows.
+func (s *Store) UpsertSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte, rotSalt [crypto.RotSaltSize]byte, rotatedAt int64, rulesetName string, payload crypto.EnvelopePayload) error {
+	if kr == nil || kr.Primary == nil {
+		return fmt.Errorf("store keyring not initialized")
+	}
 	if len(rulesetName) > RulesetNameMaxBytes {
 		return fmt.Errorf("ruleset name %q exceeds %d bytes", rulesetName, RulesetNameMaxBytes)
 	}
 
-	if err := s.chaffContinuationChain(keys, lookupID); err != nil {
+	if err := s.chaffContinuationChain(kr, lookupID); err != nil {
 		return err
 	}
 
@@ -478,7 +727,7 @@ func (s *Store) UpsertSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize
 		}
 
 		cid := chunkIDs[i]
-		env, err := crypto.SealEnvelopeFrame(frame, keys.RowKey(cid), nonce, cid)
+		env, err := crypto.SealEnvelopeFrame(frame, kr.Primary.RowKey(cid), nonce, cid)
 		if err != nil {
 			return err
 		}
@@ -505,17 +754,17 @@ func (s *Store) UpsertSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize
 		}
 	}
 
-	return s.MutateChaff(keys)
+	return s.MutateChaff(kr)
 }
 
 // DeleteSite overwrites the matching row (and any linked continuation chunks)
 // with fresh chaff and mutates 5-10% of other chaff rows.
-func (s *Store) DeleteSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize]byte) (bool, error) {
+func (s *Store) DeleteSite(kr *Keyring, lookupID [crypto.LookupIDSize]byte) (bool, error) {
 	idx, _, ok := s.FindRow(lookupID)
 	if !ok {
 		return false, nil
 	}
-	if err := s.chaffContinuationChain(keys, lookupID); err != nil {
+	if err := s.chaffContinuationChain(kr, lookupID); err != nil {
 		return false, err
 	}
 	chaff, err := newChaffRow(s.plausibleRulesetNames())
@@ -523,33 +772,34 @@ func (s *Store) DeleteSite(keys *crypto.StoreKeys, lookupID [crypto.LookupIDSize
 		return false, err
 	}
 	s.Rows[idx] = chaff
-	return true, s.MutateChaff(keys)
+	return true, s.MutateChaff(kr)
 }
 
-// CountRealRulesetRefs counts authenticated real site rows referencing ruleset name.
-func (s *Store) CountRealRulesetRefs(keys *crypto.StoreKeys, name string) int {
+// CountRealRulesetRefs counts authenticated real site rows across all salts
+// referencing ruleset name.
+func (s *Store) CountRealRulesetRefs(kr *Keyring, name string) int {
 	count := 0
 	for i := range s.Rows {
 		if s.Rows[i].Ruleset != name {
 			continue
 		}
-		if isRealRow(keys, &s.Rows[i]) {
+		if isRealRow(kr, &s.Rows[i]) {
 			count++
 		}
 	}
 	return count
 }
 
-// ClearRealRulesetRefs resets all real sites referencing name back to the default
-// ruleset ("") and refreshes any chaff decoys that carried name.
-func (s *Store) ClearRealRulesetRefs(keys *crypto.StoreKeys, name string) (int, error) {
+// ClearRealRulesetRefs resets all real sites across all salts referencing name
+// back to the default ruleset ("") and refreshes any chaff decoys carrying name.
+func (s *Store) ClearRealRulesetRefs(kr *Keyring, name string) (int, error) {
 	cleared := 0
 	plausible := s.plausibleRulesetNamesExcluding(name)
 	for i := range s.Rows {
 		if s.Rows[i].Ruleset != name {
 			continue
 		}
-		if isRealRow(keys, &s.Rows[i]) {
+		if isRealRow(kr, &s.Rows[i]) {
 			s.Rows[i].Ruleset = ""
 			cleared++
 		} else {
@@ -565,13 +815,13 @@ func (s *Store) ClearRealRulesetRefs(keys *crypto.StoreKeys, name string) (int, 
 
 // MutateChaff refreshes rotated_at, nonce, and envelope on 5-10% of verified
 // chaff rows so snapshots over time cannot isolate real account mutations.
-func (s *Store) MutateChaff(keys *crypto.StoreKeys) error {
-	if keys == nil || len(s.Rows) == 0 {
+func (s *Store) MutateChaff(kr *Keyring) error {
+	if kr == nil || len(kr.All) == 0 || len(s.Rows) == 0 {
 		return nil
 	}
 	chaffIdx := make([]int, 0, len(s.Rows))
 	for i := range s.Rows {
-		if !isRealRow(keys, &s.Rows[i]) {
+		if !isRealRow(kr, &s.Rows[i]) {
 			chaffIdx = append(chaffIdx, i)
 		}
 	}
@@ -605,10 +855,10 @@ func (s *Store) MutateChaff(keys *crypto.StoreKeys) error {
 }
 
 // ExportFull clones the store, mutates 5-10% chaff when unlocked, shuffles, and encodes.
-func (s *Store) ExportFull(keys *crypto.StoreKeys) ([]byte, error) {
+func (s *Store) ExportFull(kr *Keyring) ([]byte, error) {
 	clone := s.clone()
-	if keys != nil {
-		if err := clone.MutateChaff(keys); err != nil {
+	if kr != nil {
+		if err := clone.MutateChaff(kr); err != nil {
 			return nil, err
 		}
 	}
@@ -621,21 +871,22 @@ func (s *Store) ExportFull(keys *crypto.StoreKeys) ([]byte, error) {
 // ExportSelective exports only rows matching lookupIDs (including any linked
 // continuation chunks and referenced rulesets), padded with newly generated
 // chaff rows to obscure account count.
-func (s *Store) ExportSelective(keys *crypto.StoreKeys, lookupIDs [][crypto.LookupIDSize]byte, minChaff int) ([]byte, int, error) {
+func (s *Store) ExportSelective(kr *Keyring, lookupIDs [][crypto.LookupIDSize]byte, minChaff int) ([]byte, int, error) {
 	wanted := make(map[[crypto.LookupIDSize]byte]bool, len(lookupIDs))
 	primaryWanted := make(map[[crypto.LookupIDSize]byte]bool, len(lookupIDs))
 	for _, id := range lookupIDs {
 		wanted[id] = true
 		primaryWanted[id] = true
-		for _, cid := range s.collectContinuationIDs(keys, id) {
+		for _, cid := range s.collectContinuationIDs(kr, id) {
 			wanted[cid] = true
 		}
 	}
 
 	exp := &Store{
-		Header:   s.Header,
-		Rulesets: make(map[string]ruleset.Ruleset),
-		Rows:     make([]Row, 0, len(wanted)+minChaff),
+		Header:     s.Header,
+		ExtraSalts: slices.Clone(s.ExtraSalts),
+		Rulesets:   make(map[string]ruleset.Ruleset),
+		Rows:       make([]Row, 0, len(wanted)+minChaff),
 	}
 	exp.Header.Flags &^= FlagRulesetsOnly
 
@@ -679,6 +930,7 @@ func (s *Store) ExportRulesetsOnly() ([]byte, error) {
 		Rows:     nil,
 	}
 	exp.Header.Flags |= FlagRulesetsOnly
+	exp.Header.Flags &^= FlagHasExtraSalts
 	for k, v := range s.Rulesets {
 		exp.Rulesets[k] = v
 	}
@@ -687,16 +939,18 @@ func (s *Store) ExportRulesetsOnly() ([]byte, error) {
 
 // ImportResult summarizes a blind merge operation.
 type ImportResult struct {
-	RowsAdded        int
-	RowsUpdated      int
-	RowsKeptLocal    int
-	RulesetsAdded    int
-	RulesetsUpdated  int
-	RulesetsSkipped  int
+	RowsAdded       int
+	RowsUpdated     int
+	RowsKeptLocal   int
+	RulesetsAdded   int
+	RulesetsUpdated int
+	RulesetsSkipped int
 }
 
 // Import merges incoming into s. When s is freshly initialized (adoptHeader=true),
-// s adopts incoming's header/global_salt so future blind syncs match.
+// s adopts incoming's header/global_salt and any ExtraSalts. When incoming has a
+// different global_salt, s retains both salts via ExtraSalts so all rows remain
+// accessible under their original master password without re-encryption.
 // onRulesetConflict is called when a named ruleset differs and overwrite is false;
 // returning true overwrites local with incoming.
 func (s *Store) Import(incoming *Store, adoptHeader bool, overwrite bool, onRulesetConflict func(name string, local, inc ruleset.Ruleset) (bool, error)) (ImportResult, error) {
@@ -707,8 +961,31 @@ func (s *Store) Import(incoming *Store, adoptHeader bool, overwrite bool, onRule
 		if adoptHeader {
 			s.Header = incoming.Header
 			s.Header.Flags &^= FlagRulesetsOnly
+			s.ExtraSalts = slices.Clone(incoming.ExtraSalts)
 		} else if s.Header.GlobalSalt != incoming.Header.GlobalSalt {
-			return res, ErrDifferentGlobalSalt
+			if overwrite {
+				oldPrimary := SaltEntry{GlobalSalt: s.Header.GlobalSalt, Argon2: s.Header.Argon2}
+				oldExtras := s.ExtraSalts
+				s.Header = incoming.Header
+				s.Header.Flags &^= FlagRulesetsOnly
+				s.ExtraSalts = nil
+				for _, es := range incoming.ExtraSalts {
+					s.addExtraSalt(es)
+				}
+				s.addExtraSalt(oldPrimary)
+				for _, es := range oldExtras {
+					s.addExtraSalt(es)
+				}
+			} else {
+				s.addExtraSalt(SaltEntry{GlobalSalt: incoming.Header.GlobalSalt, Argon2: incoming.Header.Argon2})
+				for _, es := range incoming.ExtraSalts {
+					s.addExtraSalt(es)
+				}
+			}
+		} else {
+			for _, es := range incoming.ExtraSalts {
+				s.addExtraSalt(es)
+			}
 		}
 	}
 
@@ -770,9 +1047,10 @@ func (s *Store) Import(incoming *Store, adoptHeader bool, overwrite bool, onRule
 
 func (s *Store) clone() *Store {
 	c := &Store{
-		Header:   s.Header,
-		Rulesets: make(map[string]ruleset.Ruleset, len(s.Rulesets)),
-		Rows:     slices.Clone(s.Rows),
+		Header:     s.Header,
+		ExtraSalts: slices.Clone(s.ExtraSalts),
+		Rulesets:   make(map[string]ruleset.Ruleset, len(s.Rulesets)),
+		Rows:       slices.Clone(s.Rows),
 	}
 	for k, v := range s.Rulesets {
 		c.Rulesets[k] = v
@@ -795,13 +1073,23 @@ func (s *Store) plausibleRulesetNamesExcluding(exclude string) []string {
 	return names
 }
 
-func isRealRow(keys *crypto.StoreKeys, row *Row) bool {
-	if keys == nil {
-		return false
+func openRowWithKeyring(kr *Keyring, row *Row) (*crypto.StoreKeys, crypto.EnvelopeFrame, bool) {
+	if kr == nil || len(kr.All) == 0 {
+		return nil, crypto.EnvelopeFrame{}, false
 	}
-	rowKey := keys.RowKey(row.LookupID)
-	_, err := crypto.OpenEnvelopeFrame(row.Envelope, rowKey, row.Nonce, row.LookupID)
-	return err == nil
+	for _, k := range kr.All {
+		rowKey := k.RowKey(row.LookupID)
+		frame, err := crypto.OpenEnvelopeFrame(row.Envelope, rowKey, row.Nonce, row.LookupID)
+		if err == nil {
+			return k, frame, true
+		}
+	}
+	return nil, crypto.EnvelopeFrame{}, false
+}
+
+func isRealRow(kr *Keyring, row *Row) bool {
+	_, _, ok := openRowWithKeyring(kr, row)
+	return ok
 }
 
 func newChaffRow(plausibleNames []string) (Row, error) {

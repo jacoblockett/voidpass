@@ -26,7 +26,7 @@ vp import vpstore
 ```
 
 - On a new machine with no existing store, `vp import` initializes your store from the backup so future syncs merge cleanly.
-- On an existing store, `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets.
+- On an existing store (even one initialized independently on another machine), `vp import` merges matching rows by keeping whichever rotation is newer and prompts on conflicting rulesets.
 - Pass `--overwrite` to force incoming rows and rulesets to win all conflicts.
 
 ## Multi-Device Sync

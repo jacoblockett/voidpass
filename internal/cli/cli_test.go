@@ -557,6 +557,95 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	}
 }
 
+func TestCrossSaltIndependentStoresImportAndLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	storeA := filepath.Join(dir, "storeA")
+	storeB := filepath.Join(dir, "storeB")
+	expB := filepath.Join(dir, "fromB.vp")
+	t1 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(2 * time.Hour)
+
+	// Device A independently creates its own store + profile.
+	a1, _, _, _, _ := newTestApp(t, storeA, "master-pw", t1)
+	if err := a1.Run([]string{"create", "site", "alpha.example.com", "-u", "alice", "-n", "from-A"}); err != nil {
+		t.Fatalf("create site on A failed: %v", err)
+	}
+	aDup, _, _, _, _ := newTestApp(t, storeA, "master-pw", t1)
+	if err := aDup.Run([]string{"create", "site", "shared.example.com", "-u", "sam", "-n", "old-A"}); err != nil {
+		t.Fatalf("create shared site on A failed: %v", err)
+	}
+
+	// Device B independently creates its own store (different global_salt) + profiles + newer shared site.
+	b1, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
+	if err := b1.Run([]string{"create", "site", "beta.example.com", "-u", "bob", "-n", "from-B"}); err != nil {
+		t.Fatalf("create site on B failed: %v", err)
+	}
+	bDup, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
+	if err := bDup.Run([]string{"create", "site", "shared.example.com", "-u", "sam", "-n", "newer-B"}); err != nil {
+		t.Fatalf("create shared site on B failed: %v", err)
+	}
+	bExp, _, _, _, _ := newTestApp(t, storeB, "master-pw", t2)
+	if err := bExp.Run([]string{"export", expB}); err != nil {
+		t.Fatalf("export B failed: %v", err)
+	}
+
+	// Import B into already-initialized A (mismatched global_salts).
+	aImp, outImp, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aImp.Run([]string{"import", expB}); err != nil {
+		t.Fatalf("cross-salt import B into A failed: %v", err)
+	}
+	if strings.TrimSpace(outImp.String()) != "Done." {
+		t.Fatalf("expected Done., got %q", outImp.String())
+	}
+
+	// Both alpha (from A) and beta (from B) must be readable on A.
+	aGetB, outGetB, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aGetB.Run([]string{"beta.example.com", "-n", "-p"}); err != nil {
+		t.Fatalf("read imported beta note failed: %v", err)
+	}
+	if strings.TrimSpace(outGetB.String()) != "from-B" {
+		t.Fatalf("beta note = %q, want from-B", strings.TrimSpace(outGetB.String()))
+	}
+
+	// Overlapping shared.example.com (sam) must resolve to newer-B without prompting.
+	aGetShared, outShared, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aGetShared.Run([]string{"shared.example.com", "-n", "-p"}); err != nil {
+		t.Fatalf("read merged shared note failed: %v", err)
+	}
+	if strings.TrimSpace(outShared.String()) != "newer-B" {
+		t.Fatalf("shared note = %q, want newer-B", strings.TrimSpace(outShared.String()))
+	}
+
+	// Wrong master password must NOT see imported beta profile!
+	aWrong, _, _, _, _ := newTestApp(t, storeA, "different-master", t2)
+	if err := aWrong.Run([]string{"beta.example.com", "-n", "-p"}); err == nil {
+		t.Fatalf("expected wrong master password to find no site profile for beta.example.com")
+	}
+
+	// Updating imported beta profile must migrate cleanly without false self-collision.
+	aUpd, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aUpd.Run([]string{"update", "site", "beta.example.com", "-n", "updated-on-A"}); err != nil {
+		t.Fatalf("update imported beta site failed: %v", err)
+	}
+	aGetB2, outGetB2, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aGetB2.Run([]string{"beta.example.com", "-n", "-p"}); err != nil {
+		t.Fatalf("read updated beta note failed: %v", err)
+	}
+	if strings.TrimSpace(outGetB2.String()) != "updated-on-A" {
+		t.Fatalf("updated beta note = %q, want updated-on-A", strings.TrimSpace(outGetB2.String()))
+	}
+
+	// Deleting overlapping shared.example.com must chaff BOTH primary and extra-salt copies so old-A does not resurrect!
+	aDel, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aDel.Run([]string{"delete", "site", "shared.example.com"}); err != nil {
+		t.Fatalf("delete shared site failed: %v", err)
+	}
+	aAfterDel, _, _, _, _ := newTestApp(t, storeA, "master-pw", t2)
+	if err := aAfterDel.Run([]string{"shared.example.com", "-n", "-p"}); err == nil {
+		t.Fatalf("expected deleted shared.example.com not to resurrect old-A copy")
+	}
+}
+
 func TestMessageFormattingAndExitCodes(t *testing.T) {
 	var buf bytes.Buffer
 	code := PrintError(&buf, noticef("no custom rulesets found"))
