@@ -64,8 +64,8 @@ vp delete ruleset <name> [--force]     # alias: rm
 
 | Flag | Short | Description |
 | --- | --- | --- |
-| `--length <N>` | `-l` | Exact password length (`>= 1`). |
-| `--charset <preset\|chars>` | `-c` | Allowed characters (preset name or literal string). |
+| `--length <N>` | `-l` | Exact password length (`>= 1`). When omitted on `create ruleset`, inferred as the smallest satisfiable length from `--at-least` constraints. |
+| `--charset <preset\|chars>` | `-c` | Allowed characters (preset name or literal string). When omitted on `create ruleset`, inferred from `--at-least` constraints. |
 | `--same-char-max <N:set>` | `-s` | Repeatable. Cap repeats of any single character in a set (`N` alone applies to the full charset). |
 | `--at-least <N:set>` | `-a` | Repeatable. Require at least `N` characters from a class or literal string. |
 | `--at-most <N:set>` | `-x` | Repeatable. Allow at most `N` characters from a class or literal string. |

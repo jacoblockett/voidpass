@@ -20,12 +20,12 @@ Use a preset name or any custom string with `-c` / `--charset`, `-s` / `--same-c
 
 ## Constraint Rules
 
-- **Exact length (`-l`, `--length`):** Whole number `>= 1`.
+- **Exact length (`-l`, `--length`):** Whole number `>= 1`. If omitted during `create ruleset` when `at-least` constraints are present, VoidPass infers the smallest satisfiable length.
 - **Same-character max (`-s`, `--same-char-max <N>:<preset|chars>`):** Repeatable. Max times any single character from that set may appear (passing `-s <N>` applies to the full allowed charset).
-- **At least (`-a`, `--at-least <N>:<preset|chars>`):** Repeatable. Require at least `N` characters from a set.
+- **At least (`-a`, `--at-least <N>:<preset|chars>`):** Repeatable. Require at least `N` characters from a set. When `-c` / `--charset` is omitted during `create ruleset`, VoidPass infers the minimal union of characters from your `at-least` constraints.
 - **At most (`-x`, `--at-most <N>:<preset|chars>`):** Repeatable. Allow at most `N` characters from a set.
 
-VoidPass validates that constraints do not conflict before saving.
+VoidPass validates that constraints do not conflict before saving. If no `at-least` constraints are present, both length and charset must be set explicitly. You can also create a new ruleset on the fly from the interactive profile editor's `Ruleset` selector.
 
 ## Updating & Deleting Referenced Rulesets
 

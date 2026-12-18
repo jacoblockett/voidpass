@@ -31,7 +31,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/{app,commands_derive,commands_master,commands_profile,commands_ruleset,commands_transfer,commands_generate,helpers}.go, internal/ui/{nav,picker,prompts,profile_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals. Terminology uses 'profile' everywhere (vp create/get/list/update/delete profile, vp update master, Manage profiles) and 'Label' (envelope Name field nm) for the optional display/lookup label. First arg \u003cprofile\u003e accepts URLs/hosts, plain names, or encrypted profile Label (dual lookup derives/updates/rotates under encrypted EnvelopePayload.Target). Interactive create profile target prompt asks 'Enter a website, URL, or name for this profile:' with description 'e.g. github.com, Steam, Home Wi-Fi' (no input placeholder), and the Label editor asks 'Give this profile an optional label:' with description 'Optional nickname to tell accounts apart, such as Work or Personal. Does not affect passwords.' (no input placeholder). vp list profiles (alias ls) requires master password, decrypts profiles in memory, offers huh / filtering in interactive mode (Enter copies password), and prints lines when non-interactive. vp update master warns about seed reroll + disk password preservation, verifies current password decrypts \u003e0 profiles, confirms new master password twice, saves derived passwords, and rekeys store with fresh global_salt. vp import clarifies prompt asks for VoidPass master password to encrypt imported profiles.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/{app,commands_derive,commands_master,commands_profile,commands_ruleset,commands_transfer,commands_generate,helpers}.go, internal/ui/{nav,picker,prompts,profile_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals. Terminology uses 'profile' everywhere (vp create/get/list/update/delete profile, vp update master, Manage profiles) and 'Label' (envelope Name field nm) for the optional display/lookup label. First arg \u003cprofile\u003e accepts URLs/hosts, plain names, or encrypted profile Label (dual lookup derives/updates/rotates under encrypted EnvelopePayload.Target). Interactive create profile target prompt asks 'Enter a website, URL, or name for this profile:' with description 'e.g. github.com, Steam, Home Wi-Fi' (no input placeholder), and the Label editor asks 'Give this profile an optional label:' with description 'Optional nickname to tell accounts apart, such as Work or Personal. Does not affect passwords.' (no input placeholder). ProfileEditor keeps Ruleset always enabled and offers 'Create new ruleset' inside the ruleset picker (via createRulesetInteractive), saving the new ruleset to the store and returning with it preselected. RulesetBuilder and vp create ruleset flags both infer minimal Charset and Length on save from positive at-least constraints when omitted (requiring explicit values when no at-least constraint exists). vp list profiles (alias ls) requires master password, decrypts profiles in memory, offers huh / filtering in interactive mode (Enter copies password), and prints lines when non-interactive. vp update master warns about seed reroll + disk password preservation, verifies current password decrypts \u003e0 profiles, confirms new master password twice, saves derived passwords, and rekeys store with fresh global_salt. vp import clarifies prompt asks for VoidPass master password to encrypt imported profiles.",
       "keywords": [
         "account",
         "aligned-output",
@@ -73,7 +73,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-12-18T03:38:05Z"
+      "updated_at": "2026-12-18T04:05:09Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -289,7 +289,7 @@
     "ruleset-binding": {
       "id": "ruleset-binding",
       "title": "Named Ruleset Binding Model",
-      "body": "Named rulesets live in a separate store table/section and are bound to profile rows by reference (ruleset name; chaff rows use plausible ruleset names). Updating a ruleset (vp update ruleset) warns and confirms when active profiles reference it because modifying constraints changes derived passwords. Deleting a ruleset (vp delete ruleset) warns and aborts if referenced unless --force is passed, reverting affected profiles to the built-in default ruleset.",
+      "body": "Named rulesets live in a separate store table/section and are bound to profile rows by reference (ruleset name; chaff rows use plausible ruleset names). Interactive ProfileEditor (create and update profile) keeps the Ruleset menu item enabled even when 0 custom rulesets exist and includes a 'Create new ruleset' option in the ruleset selector that creates, saves, and preselects the new ruleset immediately. Updating a ruleset (vp update ruleset) warns and confirms when active profiles reference it because modifying constraints changes derived passwords. Deleting a ruleset (vp delete ruleset) warns and aborts if referenced unless --force is passed, reverting affected profiles to the built-in default ruleset.",
       "keywords": [
         "binding",
         "delete",
@@ -301,12 +301,12 @@
         "docs/commands.md",
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-28T05:36:53Z"
+      "updated_at": "2026-12-18T04:05:10Z"
     },
     "ruleset-engine": {
       "id": "ruleset-engine",
       "title": "Deterministic Rule-Based Generation Engine",
-      "body": "Implemented in internal/ruleset (ruleset.go, parse.go, generate.go). Rulesets have exact Length (\u003e=1, CLI -l/--length), Charset (allowed whitelist: clean presets PresetAlnumSymbols/Alnum/Alpha/Upper/Lower/Numeric/Symbols or custom string; PresetName/DisplayCharset recognize built-in presets by deduplicating and sorting runes), and three uniform repeatable constraint types: SameCharMaxConstraints (SCM, -s/--same-char-max N:set or N for full charset, N\u003e=1), AtLeastConstraints (ALC, -a/--at-least N:set, N\u003e=1), and AtMostConstraints (AMC, -x/--at-most N:set, N\u003e=0). No separate --ban flag. Solver computes per-rune repeat cap across matching SCM constraints, compresses active runes by (ALC, AMC, charCap) equivalence-class buckets, solves bucket counts via fast weighted sampling with exact [lo,hi] suffix-propagating bucket DFS fallback, materializes concrete runes via O(L) swap-remove, and Fisher-Yates shuffles with SHA-256 CTR CSPRNG.",
+      "body": "Implemented in internal/ruleset (ruleset.go, parse.go, generate.go). Rulesets have exact Length (\u003e=1, CLI -l/--length), Charset (allowed whitelist: clean presets PresetAlnumSymbols/Alnum/Alpha/Upper/Lower/Numeric/Symbols or custom string; PresetName/DisplayCharset recognize built-in presets by deduplicating and sorting runes), and three uniform repeatable constraint types: SameCharMaxConstraints (SCM, -s/--same-char-max N:set or N for full charset, N\u003e=1), AtLeastConstraints (ALC, -a/--at-least N:set, N\u003e=1), and AtMostConstraints (AMC, -x/--at-most N:set, N\u003e=0). No separate --ban flag. InferMinimalCharset and InferMinimalDefaults infer minimal satisfiable Charset (union of positive ALC charsets minus AMC/SCM 0-capped runes) and minimal satisfiable Length (searching [minL..maxL] via CheckSatisfiable, handling overlapping ALCs) when omitted during interactive save or vp create ruleset flag creation, returning ErrCharsetRequired/ErrLengthRequired when no positive ALC exists and flagging explicit length/charset mismatches. Solver computes per-rune repeat cap across matching SCM constraints, compresses active runes by (ALC, AMC, charCap) equivalence-class buckets, solves bucket counts via fast weighted sampling with exact [lo,hi] suffix-propagating bucket DFS fallback, materializes concrete runes via O(L) swap-remove, and Fisher-Yates shuffles with SHA-256 CTR CSPRNG.",
       "keywords": [
         "at-least",
         "at-most",
@@ -314,6 +314,7 @@
         "constraints",
         "deterministic",
         "generator",
+        "inference",
         "per-charset-scm",
         "preset-recognition",
         "presets",
@@ -323,7 +324,7 @@
       "refs": [
         "docs/rulesets.md"
       ],
-      "updated_at": "2026-11-27T07:09:47Z"
+      "updated_at": "2026-12-18T04:05:11Z"
     },
     "site-data-management": {
       "id": "site-data-management",
