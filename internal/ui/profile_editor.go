@@ -14,23 +14,8 @@ func buildProfileMenuItems(state ProfilePromptInput, rulesetNames []string) []me
 		menuItem{key: "label", label: "Label", hint: state.Label, clearable: true},
 		menuItem{key: "username", label: "Username", hint: state.Username, clearable: true},
 		menuItem{key: "email", label: "Email", hint: state.Email, clearable: true},
+		menuItem{key: "ruleset", label: "Ruleset", hint: state.Ruleset, clearable: true},
 	)
-
-	if len(rulesetNames) == 0 {
-		items = append(items, menuItem{
-			key:      "ruleset",
-			label:    "Ruleset",
-			hint:     "no custom rulesets available",
-			disabled: true,
-		})
-	} else {
-		items = append(items, menuItem{
-			key:       "ruleset",
-			label:     "Ruleset",
-			hint:      state.Ruleset,
-			clearable: true,
-		})
-	}
 
 	expHint := ""
 	if state.Expires != "" {

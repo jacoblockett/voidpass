@@ -33,7 +33,11 @@ type testPrompter struct {
 	seedChangeFields []string
 	targetPrompts    [][2]string
 	targetValue      string
+	inputValue       string
+	inputErr         error
+	rulesetBuilderFn func(string, *ruleset.Ruleset) (ruleset.Ruleset, error)
 	profileEditOut   ui.ProfilePromptInput
+	profileEditHook  func(createRuleset func() (string, error)) (ui.ProfilePromptInput, error)
 }
 
 func (p *testPrompter) IsInteractive() bool { return p.interactive }
@@ -68,7 +72,20 @@ func (p *testPrompter) Target(title, desc string) (string, error) {
 	}
 	return "example.com", nil
 }
-func (p *testPrompter) Input(string, func(string) error) (string, error) { return "", nil }
+func (p *testPrompter) Input(title string, validate func(string) error) (string, error) {
+	if p.inputErr != nil {
+		return "", p.inputErr
+	}
+	if p.inputValue != "" {
+		if validate != nil {
+			if err := validate(p.inputValue); err != nil {
+				return "", err
+			}
+		}
+		return p.inputValue, nil
+	}
+	return "", nil
+}
 func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
 	p.selectCalls = append(p.selectCalls, title)
@@ -96,10 +113,16 @@ func (p *testPrompter) SeedChangeChoice(changedField string) (string, error) {
 	}
 	return "cancel", nil
 }
-func (p *testPrompter) RulesetBuilder(string, *ruleset.Ruleset) (ruleset.Ruleset, error) {
+func (p *testPrompter) RulesetBuilder(name string, initial *ruleset.Ruleset) (ruleset.Ruleset, error) {
+	if p.rulesetBuilderFn != nil {
+		return p.rulesetBuilderFn(name, initial)
+	}
 	return ruleset.DefaultRuleset(), nil
 }
-func (p *testPrompter) ProfileEditor(string, ui.ProfilePromptInput, []string, string) (ui.ProfilePromptInput, error) {
+func (p *testPrompter) ProfileEditor(_ string, _ ui.ProfilePromptInput, _ []string, _ string, createRuleset func() (string, error)) (ui.ProfilePromptInput, error) {
+	if p.profileEditHook != nil {
+		return p.profileEditHook(createRuleset)
+	}
 	return p.profileEditOut, nil
 }
 
@@ -1259,5 +1282,171 @@ func TestFormatVersionBuildInfoFallback(t *testing.T) {
 				t.Fatalf("FormatVersion() = %q, want %q", got, "VoidPass dev")
 			}
 		})
+	}
+}
+
+func TestOnTheFlyRulesetCreationInProfileEditor(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+
+	// 1. Create profile interactively when store has 0 rulesets, create "site-rule" on the fly, and bind it.
+	aCreate, _, _, _, pCreate := newTestApp(t, storePath, "master-pw", now)
+	pCreate.interactive = true
+	pCreate.targetValue = "example.com"
+	pCreate.inputValue = "site-rule"
+	pCreate.rulesetBuilderFn = func(name string, _ *ruleset.Ruleset) (ruleset.Ruleset, error) {
+		if name != "site-rule" {
+			t.Fatalf("RulesetBuilder got name %q, want site-rule", name)
+		}
+		return ruleset.InferMinimalDefaults(ruleset.Ruleset{
+			AtLeastConstraints: []ruleset.IterationConstraint{
+				{Type: "ALC", Iterations: 3, Charset: ruleset.PresetNumeric},
+				{Type: "ALC", Iterations: 4, Charset: ruleset.PresetAlpha},
+			},
+		})
+	}
+	pCreate.profileEditHook = func(createRuleset func() (string, error)) (ui.ProfilePromptInput, error) {
+		if createRuleset == nil {
+			t.Fatalf("expected createRuleset callback in ProfileEditor")
+		}
+		createdName, err := createRuleset()
+		if err != nil {
+			return ui.ProfilePromptInput{}, err
+		}
+		return ui.ProfilePromptInput{Ruleset: createdName, Username: "alice"}, nil
+	}
+	if err := aCreate.Run([]string{"create", "profile"}); err != nil {
+		t.Fatalf("interactive create profile with on-the-fly ruleset failed: %v", err)
+	}
+
+	// Verify profile bound "site-rule" and derived password has inferred length 7.
+	aInfo, outInfo, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aInfo.Run([]string{"get", "profile", "example.com"}); err != nil {
+		t.Fatalf("get profile failed: %v", err)
+	}
+	if !strings.Contains(outInfo.String(), "Ruleset   site-rule\n") {
+		t.Fatalf("expected Ruleset site-rule in profile info:\n%s", outInfo.String())
+	}
+	aDerive, outDerive, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aDerive.Run([]string{"example.com", "-p"}); err != nil {
+		t.Fatalf("derive failed: %v", err)
+	}
+	if len(strings.TrimSpace(outDerive.String())) != 7 {
+		t.Fatalf("expected 7-char password from inferred ruleset, got %q", strings.TrimSpace(outDerive.String()))
+	}
+
+	// 2. Backing out from on-the-fly ruleset creation does not save a ruleset.
+	aBack, _, _, _, pBack := newTestApp(t, storePath, "master-pw", now)
+	pBack.interactive = true
+	pBack.inputErr = ui.ErrBack
+	pBack.profileEditHook = func(createRuleset func() (string, error)) (ui.ProfilePromptInput, error) {
+		if _, err := createRuleset(); !errors.Is(err, ui.ErrBack) {
+			t.Fatalf("expected ui.ErrBack from canceled ruleset creation, got %v", err)
+		}
+		return ui.ProfilePromptInput{Ruleset: "site-rule", Username: "alice"}, nil
+	}
+	if err := aBack.Run([]string{"create", "profile", "other.example.com"}); err != nil {
+		t.Fatalf("create profile after canceled ruleset creation failed: %v", err)
+	}
+
+	// 3. Update profile interactively and create "upd-rule" on the fly.
+	aUpd, _, _, _, pUpd := newTestApp(t, storePath, "master-pw", now)
+	pUpd.interactive = true
+	pUpd.inputValue = "upd-rule"
+	pUpd.seedChangeChoice = "continue"
+	pUpd.rulesetBuilderFn = func(name string, _ *ruleset.Ruleset) (ruleset.Ruleset, error) {
+		return ruleset.Ruleset{Length: 10, Charset: ruleset.PresetAlnum}, nil
+	}
+	pUpd.profileEditHook = func(createRuleset func() (string, error)) (ui.ProfilePromptInput, error) {
+		createdName, err := createRuleset()
+		if err != nil {
+			return ui.ProfilePromptInput{}, err
+		}
+		return ui.ProfilePromptInput{Ruleset: createdName, Username: "alice"}, nil
+	}
+	if err := aUpd.Run([]string{"update", "profile", "example.com"}); err != nil {
+		t.Fatalf("interactive update profile with on-the-fly ruleset failed: %v", err)
+	}
+
+	aListRS, outListRS, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aListRS.Run([]string{"list", "rulesets"}); err != nil {
+		t.Fatalf("list rulesets failed: %v", err)
+	}
+	if strings.TrimSpace(outListRS.String()) != "site-rule\nupd-rule" {
+		t.Fatalf("unexpected rulesets list:\n%s", outListRS.String())
+	}
+}
+
+func TestCreateRulesetFlagInferenceAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+
+	// 1. Both -l and -c omitted with -a 3:numeric -a 4:alpha -> length 7, Alphanumeric.
+	a1, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a1.Run([]string{"create", "ruleset", "inferred", "-a", "3:numeric", "-a", "4:alpha"}); err != nil {
+		t.Fatalf("create ruleset inferred failed: %v", err)
+	}
+	aGet1, outGet1, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGet1.Run([]string{"get", "ruleset", "inferred"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(outGet1.String(), "Length    7\n") || !strings.Contains(outGet1.String(), "Charset   Alphanumeric\n") {
+		t.Fatalf("unexpected inferred ruleset output:\n%s", outGet1.String())
+	}
+
+	// 2. -l 10 with -c omitted -> length 10, Alphanumeric.
+	a2, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a2.Run([]string{"create", "ruleset", "len-only", "-l", "10", "-a", "3:numeric", "-a", "4:alpha"}); err != nil {
+		t.Fatalf("create ruleset len-only failed: %v", err)
+	}
+	aGet2, outGet2, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGet2.Run([]string{"get", "ruleset", "len-only"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(outGet2.String(), "Length    10\n") || !strings.Contains(outGet2.String(), "Charset   Alphanumeric\n") {
+		t.Fatalf("unexpected len-only ruleset output:\n%s", outGet2.String())
+	}
+
+	// 3. -c alnum-symbols with -l omitted and overlapping ALCs -> length 4, Alphanumeric + symbols.
+	a3, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a3.Run([]string{"create", "ruleset", "cs-only", "-c", "alnum-symbols", "-a", "2:upper", "-a", "4:alpha"}); err != nil {
+		t.Fatalf("create ruleset cs-only failed: %v", err)
+	}
+	aGet3, outGet3, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGet3.Run([]string{"get", "ruleset", "cs-only"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(outGet3.String(), "Length    4\n") || !strings.Contains(outGet3.String(), "Charset   Alphanumeric + symbols\n") {
+		t.Fatalf("unexpected cs-only ruleset output:\n%s", outGet3.String())
+	}
+
+	// 4. Bare -s 2 binds to the inferred Alphanumeric charset.
+	a4, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := a4.Run([]string{"create", "ruleset", "with-scm", "-a", "3:numeric", "-a", "4:alpha", "-s", "2"}); err != nil {
+		t.Fatalf("create ruleset with-scm failed: %v", err)
+	}
+	aGet4, outGet4, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGet4.Run([]string{"get", "ruleset", "with-scm"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(outGet4.String(), "Same-char max  2 of Alphanumeric\n") {
+		t.Fatalf("expected bare -s 2 bound to Alphanumeric:\n%s", outGet4.String())
+	}
+
+	// 5. Error cases: missing required fields or mismatches.
+	errCases := [][]string{
+		{"create", "ruleset", "bad1", "-l", "16"},
+		{"create", "ruleset", "bad2", "-c", "alnum"},
+		{"create", "ruleset", "bad3", "-x", "2:symbols"},
+		{"create", "ruleset", "bad4", "-l", "5", "-a", "3:numeric", "-a", "4:alpha"},
+		{"create", "ruleset", "bad5", "-c", "numeric", "-a", "4:alpha"},
+	}
+	for _, args := range errCases {
+		aErr, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+		if err := aErr.Run(args); err == nil {
+			t.Fatalf("expected error for %v, got nil", args)
+		}
 	}
 }

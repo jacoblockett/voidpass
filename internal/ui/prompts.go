@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -39,7 +41,7 @@ type Prompter interface {
 	MultiSelect(title string, options []string) ([]string, error)
 	SeedChangeChoice(changedSummary string) (string, error)
 	RulesetBuilder(name string, initial *ruleset.Ruleset) (ruleset.Ruleset, error)
-	ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string) (ProfilePromptInput, error)
+	ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string, createRuleset func() (string, error)) (ProfilePromptInput, error)
 }
 
 // ProfilePromptInput holds values gathered interactively for creating or updating a profile.
@@ -252,19 +254,38 @@ func (p *HuhPrompter) SeedChangeChoice(changedSummary string) (string, error) {
 	return choice, nil
 }
 
+const createNewRulesetValue = "\x00create-new-ruleset"
+
+func buildRulesetSelectOptions(rulesetNames []string, allowCreate bool) []huh.Option[string] {
+	capHint := len(rulesetNames) + 1
+	if allowCreate {
+		capHint++
+	}
+	rsOpts := make([]huh.Option[string], 0, capHint)
+	rsOpts = append(rsOpts, huh.NewOption("None", ""))
+	if allowCreate {
+		rsOpts = append(rsOpts, huh.NewOption("Create new ruleset", createNewRulesetValue))
+	}
+	for _, name := range rulesetNames {
+		rsOpts = append(rsOpts, huh.NewOption(name, name))
+	}
+	return rsOpts
+}
+
 // ProfileEditor presents the huh-themed field-picker menu with inline previews,
-// unselectable divider/disabled Ruleset, and Delete-to-clear.
-func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string) (ProfilePromptInput, error) {
+// unselectable divider, on-the-fly ruleset creation, and Delete-to-clear.
+func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptInput, rulesetNames []string, initialErr string, createRuleset func() (string, error)) (ProfilePromptInput, error) {
 	if !p.IsInteractive() {
 		return ProfilePromptInput{}, fmt.Errorf("interactive profile editor requires a terminal")
 	}
 
 	state := initial
+	availableRulesets := append([]string(nil), rulesetNames...)
 	focusKey := ""
 	errMsg := initialErr
 
 	for {
-		selected, cleared, err := runProfileMenu(profileLabel, state, rulesetNames, focusKey, p.canBack, errMsg)
+		selected, cleared, err := runProfileMenu(profileLabel, state, availableRulesets, focusKey, p.canBack, errMsg)
 		if err != nil {
 			return ProfilePromptInput{}, err
 		}
@@ -317,24 +338,42 @@ func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptIn
 			state.Label = strings.TrimSpace(val)
 
 		case "ruleset":
-			rsOpts := make([]huh.Option[string], 0, len(rulesetNames)+1)
-			rsOpts = append(rsOpts, huh.NewOption("None", ""))
-			for _, name := range rulesetNames {
-				rsOpts = append(rsOpts, huh.NewOption(name, name))
+			for {
+				rsOpts := buildRulesetSelectOptions(availableRulesets, createRuleset != nil)
+				selectedRS := state.Ruleset
+				sel := huh.NewSelect[string]().
+					Title("Which ruleset should be applied to this profile?").
+					Options(rsOpts...).
+					Value(&selectedRS)
+				err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, true)
+				if errors.Is(err, ErrBack) {
+					break
+				}
+				if err != nil {
+					return ProfilePromptInput{}, err
+				}
+				if selectedRS == createNewRulesetValue && createRuleset != nil {
+					origCanBack := p.canBack
+					newName, err := createRuleset()
+					p.canBack = origCanBack
+					if errors.Is(err, ErrBack) {
+						continue
+					}
+					if err != nil {
+						return ProfilePromptInput{}, err
+					}
+					if newName != "" {
+						if !slices.Contains(availableRulesets, newName) {
+							availableRulesets = append(availableRulesets, newName)
+							sort.Strings(availableRulesets)
+						}
+						state.Ruleset = newName
+					}
+					break
+				}
+				state.Ruleset = selectedRS
+				break
 			}
-			selectedRS := state.Ruleset
-			sel := huh.NewSelect[string]().
-				Title("Which ruleset should be applied to this profile?").
-				Options(rsOpts...).
-				Value(&selectedRS)
-			err := runNavForm(huh.NewForm(huh.NewGroup(sel)), sel, true)
-			if errors.Is(err, ErrBack) {
-				continue
-			}
-			if err != nil {
-				return ProfilePromptInput{}, err
-			}
-			state.Ruleset = selectedRS
 
 		case "expires":
 			updatedExp, err := p.editExpiration(state.Expires)

@@ -183,7 +183,9 @@ func (a *App) cmdCreateProfile(args []string) error {
 					editorInited = true
 				}
 				a.setBackEnabled(a.backDepth > 0 || promptedTarget)
-				edited, err := a.Prompter.ProfileEditor(normTarget, editorState, sortedRulesetNames(st), editorErr)
+				edited, err := a.Prompter.ProfileEditor(normTarget, editorState, sortedRulesetNames(st), editorErr, func() (string, error) {
+					return a.createRulesetInteractive(st, storePath)
+				})
 				editorErr = ""
 				if errors.Is(err, ui.ErrBack) {
 					if promptedTarget {
@@ -636,7 +638,9 @@ func (a *App) cmdUpdateProfile(args []string) error {
 					editorInited = true
 				}
 				a.setBackEnabled(true)
-				edited, err := a.Prompter.ProfileEditor(normalize.DisplayLabel(effectiveTarget, oldPrimary), editorState, sortedRulesetNames(st), editorErr)
+				edited, err := a.Prompter.ProfileEditor(normalize.DisplayLabel(effectiveTarget, oldPrimary), editorState, sortedRulesetNames(st), editorErr, func() (string, error) {
+					return a.createRulesetInteractive(st, storePath)
+				})
 				editorErr = ""
 				if errors.Is(err, ui.ErrBack) {
 					if promptedAccount {

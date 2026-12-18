@@ -7,11 +7,16 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
+	"github.com/jacoblockett/voidpass/internal/ruleset"
 )
 
 func TestProfileMenuCarouselWrapAround(t *testing.T) {
-	// With 0 custom rulesets, Label is idx 0, Ruleset (idx 3) and divider are disabled.
-	m := newPickerModel("Select a field to edit for example.com:", buildProfileMenuItems(ProfilePromptInput{}, nil), "", "edit", true, "")
+	// With 0 custom rulesets, Label is idx 0, Ruleset (idx 3) stays enabled for on-the-fly creation, and divider is disabled.
+	items := buildProfileMenuItems(ProfilePromptInput{}, nil)
+	if items[3].key != "ruleset" || items[3].disabled {
+		t.Fatalf("expected Ruleset item enabled even with 0 rulesets, got %+v", items[3])
+	}
+	m := newPickerModel("Select a field to edit for example.com:", items, "", "edit", true, "")
 	if m.items[m.cursor].key != "label" || m.items[m.cursor].label != "Label" {
 		t.Fatalf("expected initial cursor on label/Label, got %+v", m.items[m.cursor])
 	}
@@ -297,5 +302,93 @@ func TestProfileMenuLabelAndInputDescriptionsWithoutPlaceholders(t *testing.T) {
 				t.Fatalf("expected empty value, got %q", val)
 			}
 		})
+	}
+}
+
+func TestResolveRulesetForSaveAndRulesetSelectOptions(t *testing.T) {
+	t.Run("infers alphanumeric and length 7 from numeric and alpha constraints", func(t *testing.T) {
+		r, focus, err := resolveRulesetForSave(0, "", []rulesetConstraint{
+			{kind: "ALC", iterations: 3, charset: ruleset.PresetNumeric},
+			{kind: "ALC", iterations: 4, charset: ruleset.PresetAlpha},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v (focus=%q)", err, focus)
+		}
+		if r.Length != 7 || ruleset.DisplayCharset(r.Charset) != "Alphanumeric" {
+			t.Fatalf("got length=%d charset=%q, want 7 and Alphanumeric", r.Length, ruleset.DisplayCharset(r.Charset))
+		}
+	})
+
+	t.Run("binds allowed-charset SCM to inferred charset", func(t *testing.T) {
+		r, focus, err := resolveRulesetForSave(0, "", []rulesetConstraint{
+			{kind: "ALC", iterations: 3, charset: ruleset.PresetNumeric},
+			{kind: "ALC", iterations: 4, charset: ruleset.PresetAlpha},
+			{kind: "SCM", iterations: 2, useAllowed: true},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v (focus=%q)", err, focus)
+		}
+		if r.Length != 7 || len(r.SameCharMaxConstraints) != 1 || ruleset.DisplayCharset(r.SameCharMaxConstraints[0].Charset) != "Alphanumeric" {
+			t.Fatalf("unexpected ruleset with useAllowed SCM: %+v", r)
+		}
+	})
+
+	t.Run("preserves explicit length when charset is unset", func(t *testing.T) {
+		r, _, err := resolveRulesetForSave(10, "", []rulesetConstraint{
+			{kind: "ALC", iterations: 3, charset: ruleset.PresetNumeric},
+			{kind: "ALC", iterations: 4, charset: ruleset.PresetAlpha},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if r.Length != 10 || ruleset.DisplayCharset(r.Charset) != "Alphanumeric" {
+			t.Fatalf("got length=%d charset=%q, want 10 and Alphanumeric", r.Length, ruleset.DisplayCharset(r.Charset))
+		}
+	})
+
+	t.Run("preserves explicit charset when length is unset", func(t *testing.T) {
+		r, _, err := resolveRulesetForSave(0, ruleset.PresetAlnumSymbols, []rulesetConstraint{
+			{kind: "ALC", iterations: 2, charset: ruleset.PresetUpper},
+			{kind: "ALC", iterations: 4, charset: ruleset.PresetAlpha},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if r.Length != 4 || ruleset.DisplayCharset(r.Charset) != "Alphanumeric + symbols" {
+			t.Fatalf("got length=%d charset=%q, want 4 and Alphanumeric + symbols", r.Length, ruleset.DisplayCharset(r.Charset))
+		}
+	})
+
+	t.Run("rejects missing charset when only at-most constraint exists", func(t *testing.T) {
+		_, focus, err := resolveRulesetForSave(0, "", []rulesetConstraint{
+			{kind: "AMC", iterations: 2, charset: ruleset.PresetSymbols},
+		})
+		if err == nil || focus != "charset" {
+			t.Fatalf("expected charset error and focus, got focus=%q err=%v", focus, err)
+		}
+	})
+
+	t.Run("rejects missing length when charset is set with no at-least constraint", func(t *testing.T) {
+		_, focus, err := resolveRulesetForSave(0, ruleset.PresetAlnum, []rulesetConstraint{
+			{kind: "AMC", iterations: 2, charset: ruleset.PresetNumeric},
+		})
+		if err == nil || focus != "length" {
+			t.Fatalf("expected length error and focus, got focus=%q err=%v", focus, err)
+		}
+	})
+
+	t.Run("rejects explicit length too short for constraints", func(t *testing.T) {
+		_, _, err := resolveRulesetForSave(5, "", []rulesetConstraint{
+			{kind: "ALC", iterations: 3, charset: ruleset.PresetNumeric},
+			{kind: "ALC", iterations: 4, charset: ruleset.PresetAlpha},
+		})
+		if err == nil || !strings.Contains(err.Error(), "7") {
+			t.Fatalf("expected length mismatch mentioning 7, got %v", err)
+		}
+	})
+
+	opts := buildRulesetSelectOptions(nil, true)
+	if len(opts) != 2 || opts[0].Key != "None" || opts[1].Key != "Create new ruleset" || opts[1].Value != createNewRulesetValue {
+		t.Fatalf("unexpected ruleset select options: %+v", opts)
 	}
 }

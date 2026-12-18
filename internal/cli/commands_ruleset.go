@@ -70,16 +70,7 @@ func (a *App) cmdCreateRuleset(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			name, err = a.Prompter.Input("What would you like to name this ruleset?", func(s string) error {
-				n := strings.TrimSpace(s)
-				if err := validateRulesetName(n); err != nil {
-					return err
-				}
-				if _, exists := st.Rulesets[n]; exists {
-					return fmt.Errorf("ruleset %q already exists", n)
-				}
-				return nil
-			})
+			name, err = a.promptNewRulesetName(st)
 			if err != nil {
 				return err
 			}
@@ -100,11 +91,11 @@ func (a *App) cmdCreateRuleset(args []string) error {
 					return err
 				}
 			} else {
-				if length <= 0 {
-					length = 12
+				if fs.Changed("length") && length < 1 {
+					return fmt.Errorf("length must be >= 1")
 				}
-				if charsetSpec == "" {
-					charsetSpec = "alnum-symbols"
+				if fs.Changed("charset") && strings.TrimSpace(charsetSpec) == "" {
+					return fmt.Errorf("charset cannot be empty")
 				}
 				r, err = buildRulesetFromFlags(length, charsetSpec, sameCharMaxList, atLeastList, atMostList)
 				if err != nil {
@@ -544,20 +535,65 @@ func parseSCMFlag(spec, defaultCharset string) (ruleset.IterationConstraint, err
 	}, nil
 }
 
+func (a *App) promptNewRulesetName(st *store.Store) (string, error) {
+	return a.Prompter.Input("What would you like to name this ruleset?", func(s string) error {
+		n := strings.TrimSpace(s)
+		if err := validateRulesetName(n); err != nil {
+			return err
+		}
+		if _, exists := st.Rulesets[n]; exists {
+			return fmt.Errorf("ruleset %q already exists", n)
+		}
+		return nil
+	})
+}
+
+func (a *App) createRulesetInteractive(st *store.Store, storePath string) (string, error) {
+	var (
+		name string
+		r    ruleset.Ruleset
+		err  error
+	)
+	step := 0
+	for step < 2 {
+		switch step {
+		case 0:
+			a.setBackEnabled(true)
+			name, err = a.promptNewRulesetName(st)
+			if err != nil {
+				return "", err
+			}
+			step = 1
+
+		case 1:
+			a.setBackEnabled(true)
+			r, err = a.Prompter.RulesetBuilder(name, nil)
+			if errors.Is(err, ui.ErrBack) {
+				step = 0
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			step = 2
+		}
+	}
+
+	if err := ruleset.CheckSatisfiable(r); err != nil {
+		return "", fmt.Errorf("ruleset %q is unsatisfiable: %w", name, err)
+	}
+	st.Rulesets[name] = r
+	if err := st.Save(storePath); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 func buildRulesetFromFlags(length int, charsetSpec string, scmList, atLeastList, atMostList []string) (ruleset.Ruleset, error) {
-	cs := ruleset.ResolveCharset(charsetSpec)
 	r := ruleset.Ruleset{
 		Length:               length,
 		PasswordTTLIncrement: 3,
 		PasswordTTLUnit:      1,
-		Charset:              cs,
-	}
-	for _, spec := range scmList {
-		c, err := parseSCMFlag(spec, cs)
-		if err != nil {
-			return ruleset.Ruleset{}, err
-		}
-		r.SameCharMaxConstraints = append(r.SameCharMaxConstraints, c)
 	}
 	for _, spec := range atLeastList {
 		c, err := ruleset.ParseConstraint("ALC", spec)
@@ -573,7 +609,46 @@ func buildRulesetFromFlags(length int, charsetSpec string, scmList, atLeastList,
 		}
 		r.AtMostConstraints = append(r.AtMostConstraints, c)
 	}
-	return r, nil
+
+	var deferredSCMs []int
+	for _, spec := range scmList {
+		if strings.Contains(spec, ":") {
+			c, err := ruleset.ParseConstraint("SCM", spec)
+			if err != nil {
+				return ruleset.Ruleset{}, err
+			}
+			r.SameCharMaxConstraints = append(r.SameCharMaxConstraints, c)
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(spec))
+		if err != nil || n < 1 {
+			return ruleset.Ruleset{}, fmt.Errorf("invalid same-char max constraint %q (expected N:class|chars or N >= 1)", spec)
+		}
+		deferredSCMs = append(deferredSCMs, n)
+	}
+
+	var cs string
+	if strings.TrimSpace(charsetSpec) != "" {
+		cs = ruleset.ResolveCharset(charsetSpec)
+		if len(cs) == 0 {
+			return ruleset.Ruleset{}, fmt.Errorf("charset cannot be empty")
+		}
+	} else {
+		var err error
+		cs, err = ruleset.InferMinimalCharset(r.AtLeastConstraints, r.AtMostConstraints, r.SameCharMaxConstraints)
+		if err != nil {
+			return ruleset.Ruleset{}, err
+		}
+	}
+	r.Charset = cs
+	for _, n := range deferredSCMs {
+		r.SameCharMaxConstraints = append(r.SameCharMaxConstraints, ruleset.IterationConstraint{
+			Type:       "SCM",
+			Iterations: n,
+			Charset:    ruleset.DedupeString(cs),
+		})
+	}
+	return ruleset.InferMinimalDefaults(r)
 }
 
 func sortedRulesetNames(st *store.Store) []string {
