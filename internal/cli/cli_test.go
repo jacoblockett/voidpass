@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -1198,5 +1199,65 @@ func TestProfileTargetPromptAndLegacyNameFlagCompatibility(t *testing.T) {
 		if cmd[0] == "update" && !strings.Contains(helpText, "--clear-label") {
 			t.Fatalf("expected --clear-label in update help:\n%s", helpText)
 		}
+	}
+}
+
+func TestFormatVersionBuildInfoFallback(t *testing.T) {
+	origVer := Version
+	origRead := readBuildInfo
+	defer func() {
+		Version = origVer
+		readBuildInfo = origRead
+	}()
+
+	// Explicit ldflags Version overrides build info.
+	Version = "1.1.0"
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Version: "v9.9.9"}}, true
+	}
+	if got := FormatVersion(); got != "VoidPass v1.1.0" {
+		t.Fatalf("explicit Version FormatVersion() = %q, want %q", got, "VoidPass v1.1.0")
+	}
+
+	// Default "dev" falls back to go install module version from debug.BuildInfo.
+	Version = "dev"
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Version: "v1.1.0"}}, true
+	}
+	if got := FormatVersion(); got != "VoidPass v1.1.0" {
+		t.Fatalf("build info fallback FormatVersion() = %q, want %q", got, "VoidPass v1.1.0")
+	}
+
+	// Local unversioned builds ("(devel)", empty, or unavailable) remain "VoidPass dev".
+	for _, tc := range []struct {
+		name string
+		fn   func() (*debug.BuildInfo, bool)
+	}{
+		{
+			name: "devel",
+			fn: func() (*debug.BuildInfo, bool) {
+				return &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true
+			},
+		},
+		{
+			name: "empty",
+			fn: func() (*debug.BuildInfo, bool) {
+				return &debug.BuildInfo{Main: debug.Module{Version: ""}}, true
+			},
+		},
+		{
+			name: "unavailable",
+			fn: func() (*debug.BuildInfo, bool) {
+				return nil, false
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			Version = "dev"
+			readBuildInfo = tc.fn
+			if got := FormatVersion(); got != "VoidPass dev" {
+				t.Fatalf("FormatVersion() = %q, want %q", got, "VoidPass dev")
+			}
+		})
 	}
 }

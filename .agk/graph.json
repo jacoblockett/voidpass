@@ -239,7 +239,7 @@
     "release-pipeline": {
       "id": "release-pipeline",
       "title": "Manual Local Release Pipeline",
-      "body": "Version string lives in internal/cli.Version (default dev, FormatVersion returns 'VoidPass vX.Y.Z' or 'VoidPass dev', exposed via vp -v, vp --version, vp version). No CI/GitHub Actions workflows in repo. Local release script scripts/release.go (//go:build ignore) runs go test ./..., cross-compiles stripped CGO_ENABLED=0 binaries for 6 targets (windows/darwin/linux x amd64/arm64) packaged as vp_\u003cver\u003e_\u003cos\u003e_\u003carch\u003e.zip (Windows: vp.exe, install.bat, INSTALLATION_INSTRUCTIONS.md, LICENSE) and .tar.gz (macOS/Linux: mode 0755 vp and LF install.sh, INSTALLATION_INSTRUCTIONS.md, LICENSE), writes dist/v\u003cver\u003e/checksums.txt (SHA-256 of the 6 archives), and prints the gh release create command with ONLY the 6 archives and checksums.txt as release assets. Local installers copy the bundled binary into user-scoped PATH dirs (%LOCALAPPDATA%\\Programs\\vp on Windows, ~/.local/bin on macOS/Linux) with no network calls.",
+      "body": "Version string lives in internal/cli.Version (default dev, FormatVersion falls back to runtime/debug.ReadBuildInfo Main.Version when Version is dev and Main.Version is neither empty nor (devel), returning 'VoidPass vX.Y.Z' for both -ldflags and go install builds or 'VoidPass dev' for local unversioned builds; exposed via vp -v, vp --version, vp version). No CI/GitHub Actions workflows in repo. Local release script scripts/release.go (//go:build ignore) runs go test ./..., cross-compiles stripped CGO_ENABLED=0 binaries for 6 targets (windows/darwin/linux x amd64/arm64) packaged as vp_\u003cver\u003e_\u003cos\u003e_\u003carch\u003e.zip (Windows: vp.exe, install.bat, INSTALLATION_INSTRUCTIONS.md, LICENSE) and .tar.gz (macOS/Linux: mode 0755 vp and LF install.sh, INSTALLATION_INSTRUCTIONS.md, LICENSE), writes dist/v\u003cver\u003e/checksums.txt (SHA-256 of the 6 archives), and prints the gh release create command with ONLY the 6 archives and checksums.txt as release assets. Local installers copy the bundled binary into user-scoped PATH dirs (%LOCALAPPDATA%\\Programs\\vp on Windows, ~/.local/bin on macOS/Linux) with no network calls.",
       "keywords": [
         "binaries",
         "checksums",
@@ -266,7 +266,7 @@
         "scripts/install.sh",
         "scripts/release.go"
       ],
-      "updated_at": "2026-11-27T23:54:28Z"
+      "updated_at": "2026-12-18T03:53:06Z"
     },
     "rotation-and-expiry": {
       "id": "rotation-and-expiry",

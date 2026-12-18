@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +21,18 @@ import (
 // Version is overridden at build time via -ldflags for release builds.
 var Version = "dev"
 
+var readBuildInfo = debug.ReadBuildInfo
+
 // FormatVersion returns the human-readable VoidPass version string.
 func FormatVersion() string {
 	v := strings.TrimSpace(Version)
+	if v == "" || v == "dev" {
+		if info, ok := readBuildInfo(); ok && info != nil {
+			if mv := strings.TrimSpace(info.Main.Version); mv != "" && mv != "(devel)" {
+				v = mv
+			}
+		}
+	}
 	if v == "" || v == "dev" {
 		return "VoidPass dev"
 	}
