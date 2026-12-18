@@ -10,10 +10,10 @@ import (
 )
 
 func TestProfileMenuCarouselWrapAround(t *testing.T) {
-	// With 0 custom rulesets, Name is idx 0, Ruleset (idx 3) and divider are disabled.
+	// With 0 custom rulesets, Label is idx 0, Ruleset (idx 3) and divider are disabled.
 	m := newPickerModel("Select a field to edit for example.com:", buildProfileMenuItems(ProfilePromptInput{}, nil), "", "edit", true, "")
-	if m.items[m.cursor].key != "name" {
-		t.Fatalf("expected initial cursor on name, got %q", m.items[m.cursor].key)
+	if m.items[m.cursor].key != "label" || m.items[m.cursor].label != "Label" {
+		t.Fatalf("expected initial cursor on label/Label, got %+v", m.items[m.cursor])
 	}
 
 	// Pressing Up from first enabled item wraps around to Save.
@@ -22,10 +22,10 @@ func TestProfileMenuCarouselWrapAround(t *testing.T) {
 		t.Fatalf("expected Up from top to wrap to save, got %q", m.items[m.cursor].key)
 	}
 
-	// Pressing Down from Save wraps back to name.
+	// Pressing Down from Save wraps back to label.
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if m.items[m.cursor].key != "name" {
-		t.Fatalf("expected Down from save to wrap to name, got %q", m.items[m.cursor].key)
+	if m.items[m.cursor].key != "label" {
+		t.Fatalf("expected Down from save to wrap to label, got %q", m.items[m.cursor].key)
 	}
 
 	// With custom rulesets available, default Ruleset must have empty hint (never "default").
@@ -45,8 +45,8 @@ func TestProfileMenuCarouselWrapAround(t *testing.T) {
 		t.Fatalf("expected Up from top to wrap to save, got %q", mWithRS.items[mWithRS.cursor].key)
 	}
 	mWithRS.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if mWithRS.items[mWithRS.cursor].key != "name" {
-		t.Fatalf("expected Down from save to wrap to name, got %q", mWithRS.items[mWithRS.cursor].key)
+	if mWithRS.items[mWithRS.cursor].key != "label" {
+		t.Fatalf("expected Down from save to wrap to label, got %q", mWithRS.items[mWithRS.cursor].key)
 	}
 }
 
@@ -255,5 +255,47 @@ func TestSelectModelTypeToFilterAndConsistentEsc(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if !m.exited || !m.done {
 		t.Fatalf("expected Esc to exit consistently even while filtered")
+	}
+}
+
+func TestProfileMenuLabelAndInputDescriptionsWithoutPlaceholders(t *testing.T) {
+	items := buildProfileMenuItems(ProfilePromptInput{Label: "Work"}, nil)
+	if items[0].key != "label" || items[0].label != "Label" || items[0].hint != "Work" {
+		t.Fatalf("unexpected first menu item: %+v", items[0])
+	}
+
+	cases := []struct {
+		name  string
+		title string
+		desc  string
+	}{
+		{
+			name:  "target",
+			title: "Enter a website, URL, or name for this profile:",
+			desc:  "e.g. github.com, Steam, Home Wi-Fi",
+		},
+		{
+			name:  "label",
+			title: "Give this profile an optional label:",
+			desc:  "Optional nickname to tell accounts apart, such as Work or Personal. Does not affect passwords.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var val string
+			field := huh.NewInput().Title(tc.title).Description(tc.desc).Value(&val)
+			form := huh.NewForm(huh.NewGroup(field)).WithShowHelp(false)
+			m := &navModel{form: form, firstField: field, showBack: true}
+			pumpCmd(m, m.Init(), 0)
+			view := m.View()
+			collapsedView := strings.Join(strings.Fields(strings.ReplaceAll(view, "┃", " ")), " ")
+			if !strings.Contains(collapsedView, tc.title) || !strings.Contains(collapsedView, tc.desc) {
+				t.Fatalf("expected title %q and description %q in view:\n%s", tc.title, tc.desc, view)
+			}
+			if val != "" {
+				t.Fatalf("expected empty value, got %q", val)
+			}
+		})
 	}
 }

@@ -11,7 +11,7 @@ func buildProfileMenuItems(state ProfilePromptInput, rulesetNames []string) []me
 	items := make([]menuItem, 0, 11)
 
 	items = append(items,
-		menuItem{key: "name", label: "Name", hint: state.Name, clearable: true},
+		menuItem{key: "label", label: "Label", hint: state.Label, clearable: true},
 		menuItem{key: "username", label: "Username", hint: state.Username, clearable: true},
 		menuItem{key: "email", label: "Email", hint: state.Email, clearable: true},
 	)

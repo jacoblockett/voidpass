@@ -30,6 +30,8 @@ type testPrompter struct {
 	multiCalls       []string
 	seedChangeChoice string
 	seedChangeFields []string
+	targetPrompts    [][2]string
+	targetValue      string
 	profileEditOut   ui.ProfilePromptInput
 }
 
@@ -58,7 +60,13 @@ func (p *testPrompter) RootAction() (string, error) {
 	}
 	return "derive", nil
 }
-func (p *testPrompter) Target(string) (string, error)               { return "example.com", nil }
+func (p *testPrompter) Target(title, desc string) (string, error) {
+	p.targetPrompts = append(p.targetPrompts, [2]string{title, desc})
+	if p.targetValue != "" {
+		return p.targetValue, nil
+	}
+	return "example.com", nil
+}
 func (p *testPrompter) Input(string, func(string) error) (string, error) { return "", nil }
 func (p *testPrompter) Confirm(string, string) (bool, error) { return p.confirm, nil }
 func (p *testPrompter) Select(title string, options []string) (string, error) {
@@ -372,11 +380,11 @@ func TestUnifiedProfileTargetsDualLookupAndSubcommandPurity(t *testing.T) {
 		t.Fatalf("delete URL-less profile failed: %v", err)
 	}
 
-	// 4. Dual lookup consistency: create bank.example.com with --name "Bank Personal" -u alice.
-	// Querying by URL ("bank.example.com") OR by encrypted Name ("Bank Personal") must derive the exact
-	// same password, and rotate/update/delete via Name must operate on the exact same row.
+	// 4. Dual lookup consistency: create bank.example.com with --label "Bank Personal" -u alice.
+	// Querying by URL ("bank.example.com") OR by encrypted Label ("Bank Personal") must derive the exact
+	// same password, and rotate/update/delete via Label must operate on the exact same row.
 	aBank, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
-	if err := aBank.Run([]string{"create", "profile", "bank.example.com", "--name", "Bank Personal", "-u", "alice", "-n", "v1"}); err != nil {
+	if err := aBank.Run([]string{"create", "profile", "bank.example.com", "--label", "Bank Personal", "-u", "alice", "-n", "v1"}); err != nil {
 		t.Fatalf("create bank profile failed: %v", err)
 	}
 
@@ -572,9 +580,9 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 		t.Fatalf("expected NoticeError for --info on unstored profile, got %v", errNoInfo)
 	}
 
-	// Verify Name-only profile is allowed, Profile line has no parenthetical, and Name does not affect password derivation.
+	// Verify Label-only profile is allowed, Profile line has no parenthetical, and Label does not affect password derivation.
 	a3, _, _, _, _ := newTestApp(t, storeA, "master", now)
-	if err := a3.Run([]string{"create", "profile", "mybank.example.com", "--name", "Primary", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
+	if err := a3.Run([]string{"create", "profile", "mybank.example.com", "--label", "Primary", "-r", "bank", "-n", "line one\nline two", "-c", "AAA-111,BBB-222"}); err != nil {
 		t.Fatalf("create profile failed: %v", err)
 	}
 	aGetProfile, outGetProfile, _, _, _ := newTestApp(t, storeA, "master", now)
@@ -585,7 +593,7 @@ func TestRulesetLifecycleAndExportImport(t *testing.T) {
 	if strings.Contains(profileOut, "Last rotated") ||
 		strings.Contains(profileOut, "mybank.example.com (") ||
 		!strings.Contains(profileOut, "Profile         mybank.example.com\n") ||
-		!strings.Contains(profileOut, "Name            Primary\n") ||
+		!strings.Contains(profileOut, "Label           Primary\n") ||
 		!strings.Contains(profileOut, "Note            line one\n                line two") ||
 		!strings.Contains(profileOut, "Recovery codes  AAA-111\n                BBB-222") {
 		t.Fatalf("unexpected aligned profile info output:\n%s", profileOut)
@@ -817,7 +825,7 @@ func TestExternalPasswordManagerImportLifecycle(t *testing.T) {
 
 	// Pre-create an existing VoidPass profile for github.com (alice@example.com) so we verify conflict handling.
 	aPre, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
-	if err := aPre.Run([]string{"create", "profile", "github.com", "--name", "GitHub", "-m", "alice@example.com", "-n", "keep-me"}); err != nil {
+	if err := aPre.Run([]string{"create", "profile", "github.com", "--label", "GitHub", "-m", "alice@example.com", "-n", "keep-me"}); err != nil {
 		t.Fatalf("create existing profile failed: %v", err)
 	}
 
@@ -981,7 +989,7 @@ func TestListProfilesAndUpdateMaster(t *testing.T) {
 		t.Fatal(err)
 	}
 	aP1, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
-	if err := aP1.Run([]string{"create", "profile", "bank.example.com", "--name", "Bank Personal", "-u", "alice", "-r", "bank"}); err != nil {
+	if err := aP1.Run([]string{"create", "profile", "bank.example.com", "--label", "Bank Personal", "-u", "alice", "-r", "bank"}); err != nil {
 		t.Fatal(err)
 	}
 	aP2, _, _, _, _ := newTestApp(t, storePath, "old-master", now)
@@ -1108,5 +1116,87 @@ func TestListProfilesAndUpdateMaster(t *testing.T) {
 	rotPW := strings.TrimSpace(outRotNew.String())
 	if rotPW == bankOrigPW || len(rotPW) != 16 {
 		t.Fatalf("expected fresh 16-char rotated password under new-master, got %q", rotPW)
+	}
+}
+
+func TestProfileTargetPromptAndLegacyNameFlagCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store")
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+
+	// 1. Interactive `vp create profile` prompts with the updated title and example description.
+	aCreateInt, _, _, _, pInt := newTestApp(t, storePath, "master-pw", now)
+	pInt.interactive = true
+	pInt.targetValue = "Steam"
+	pInt.profileEditOut = ui.ProfilePromptInput{Label: "Gaming", Username: "player1"}
+	if err := aCreateInt.Run([]string{"create", "profile"}); err != nil {
+		t.Fatalf("interactive create profile failed: %v", err)
+	}
+	if len(pInt.targetPrompts) != 1 ||
+		pInt.targetPrompts[0][0] != "Enter a website, URL, or name for this profile:" ||
+		pInt.targetPrompts[0][1] != "e.g. github.com, Steam, Home Wi-Fi" {
+		t.Fatalf("unexpected create target prompts: %+v", pInt.targetPrompts)
+	}
+
+	// Verify stored profile renders `Label` in `get profile` and derives identically by target or label.
+	aGet, outGet, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aGet.Run([]string{"get", "profile", "Steam"}); err != nil {
+		t.Fatalf("get profile failed: %v", err)
+	}
+	if !strings.Contains(outGet.String(), "Label     Gaming\n") {
+		t.Fatalf("expected Label row in get profile output:\n%s", outGet.String())
+	}
+
+	// 2. Legacy --name / --clear-name remain functional aliases and match --label / --clear-label.
+	aLegacy, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aLegacy.Run([]string{"create", "profile", "legacy.example.com", "--name", "LegacyLabel", "-u", "alice"}); err != nil {
+		t.Fatalf("create profile with legacy --name failed: %v", err)
+	}
+	aLegacyGet, outLegacyGet, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aLegacyGet.Run([]string{"get", "profile", "legacy.example.com"}); err != nil {
+		t.Fatalf("get legacy profile failed: %v", err)
+	}
+	if !strings.Contains(outLegacyGet.String(), "Label     LegacyLabel\n") {
+		t.Fatalf("expected Label row for legacy --name profile:\n%s", outLegacyGet.String())
+	}
+	aLegacyDeriveByTarget, outDeriveTarget, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aLegacyDeriveByTarget.Run([]string{"legacy.example.com", "-p"}); err != nil {
+		t.Fatalf("derive by target failed: %v", err)
+	}
+	aLegacyDeriveByLabel, outDeriveLabel, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aLegacyDeriveByLabel.Run([]string{"LegacyLabel", "-p"}); err != nil {
+		t.Fatalf("derive by legacy label failed: %v", err)
+	}
+	if outDeriveTarget.String() != outDeriveLabel.String() {
+		t.Fatalf("derived password mismatch: target=%q label=%q", outDeriveTarget.String(), outDeriveLabel.String())
+	}
+	aClearLegacy, _, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aClearLegacy.Run([]string{"update", "profile", "legacy.example.com", "--clear-name"}); err != nil {
+		t.Fatalf("update profile with legacy --clear-name failed: %v", err)
+	}
+	aAfterClear, outAfterClear, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+	if err := aAfterClear.Run([]string{"get", "profile", "legacy.example.com"}); err != nil {
+		t.Fatalf("get profile after --clear-name failed: %v", err)
+	}
+	if strings.Contains(outAfterClear.String(), "Label") {
+		t.Fatalf("expected Label cleared after --clear-name:\n%s", outAfterClear.String())
+	}
+
+	// 3. Help text lists --label / --clear-label and hides legacy --name / --clear-name.
+	for _, cmd := range [][]string{{"create", "profile", "--help"}, {"update", "profile", "--help"}} {
+		aHelp, outHelp, _, _, _ := newTestApp(t, storePath, "master-pw", now)
+		if err := aHelp.Run(cmd); err != nil {
+			t.Fatalf("help %v failed: %v", cmd, err)
+		}
+		helpText := outHelp.String()
+		if !strings.Contains(helpText, "--label") {
+			t.Fatalf("expected --label in help for %v:\n%s", cmd, helpText)
+		}
+		if strings.Contains(helpText, "--name") || strings.Contains(helpText, "--clear-name") {
+			t.Fatalf("did not expect hidden --name/--clear-name in help for %v:\n%s", cmd, helpText)
+		}
+		if cmd[0] == "update" && !strings.Contains(helpText, "--clear-label") {
+			t.Fatalf("expected --clear-label in update help:\n%s", helpText)
+		}
 	}
 }

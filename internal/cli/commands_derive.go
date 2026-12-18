@@ -139,7 +139,7 @@ func (a *App) pickFromMatches(normTarget string, matches []store.ProfileMatch, a
 		for i, m := range matches {
 			names[i] = formatMatchOption(m, normTarget, multiTarget)
 		}
-		return "", "", nil, crypto.EnvelopePayload{}, nil, false, noticef("multiple profiles exist for %s (%s); specify a name, username, or email on the command line", normTarget, strings.Join(names, ", "))
+		return "", "", nil, crypto.EnvelopePayload{}, nil, false, noticef("multiple profiles exist for %s (%s); specify a label, username, or email on the command line", normTarget, strings.Join(names, ", "))
 	}
 
 	options := make([]string, 0, len(matches)+1)
@@ -236,11 +236,11 @@ func (a *App) cmdDerive(args []string) error {
 	fs.BoolVarP(&printOut, "print", "p", false, "print output to stdout")
 	a.configureFlagSet(
 		fs,
-		"vp <profile> [name|username|email] [flags]",
+		"vp <profile> [label|username|email] [flags]",
 		"Derive a password, generate a live TOTP code, or retrieve stored profile fields.",
 		[]argDoc{
 			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
-			{Name: "name|username|email", Desc: "Optional label, username, or email (username or email for stateless mode)."},
+			{Name: "label|username|email", Desc: "Optional label, username, or email (username or email for stateless mode)."},
 		},
 	)
 
@@ -305,7 +305,7 @@ func (a *App) cmdDerive(args []string) error {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
 			var err error
-			rawTarget, err = a.Prompter.Target("Which profile would you like to access?")
+			rawTarget, err = a.Prompter.Target("Which profile would you like to access?", profileTargetExampleDesc)
 			if err != nil {
 				return err
 			}
@@ -598,7 +598,7 @@ func (a *App) renderProfileInfo(normTarget string, row *store.Row, payload crypt
 		{Label: "Profile", Lines: []string{normTarget}},
 	}
 	if payload.Name != "" && normalize.CanonicalName(payload.Name) != normTarget {
-		rows = append(rows, kvRow{Label: "Name", Lines: []string{payload.Name}})
+		rows = append(rows, kvRow{Label: "Label", Lines: []string{payload.Name}})
 	}
 	if payload.Username != "" {
 		rows = append(rows, kvRow{Label: "Username", Lines: []string{payload.Username}})

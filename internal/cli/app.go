@@ -200,7 +200,7 @@ func (a *App) runInteractiveDerive(totpOnly bool) error {
 	}
 	for {
 		a.setBackEnabled(a.backDepth > 0)
-		rawTarget, err := a.Prompter.Target(question)
+		rawTarget, err := a.Prompter.Target(question, profileTargetExampleDesc)
 		if err != nil {
 			return err
 		}
@@ -510,7 +510,7 @@ func (a *App) printHelp() {
 	fmt.Fprintln(a.Stdout, `Learn more about each command by typing '<command> --help'
 
 Usage:
-  vp <profile> [name|username|email] [flags]
+  vp <profile> [label|username|email] [flags]
   vp <command> [args] [flags]
 
 Root Flags:
@@ -537,11 +537,11 @@ Ruleset Commands:
   vp delete ruleset <name> [--force]
 
 Profile Commands:
-  vp create profile <profile> [username|email] [--name label] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
-  vp get profile <profile> [name|username|email]
+  vp create profile <profile> [username|email] [--label text] [-r name] [-e dur] [-u user] [-m email] [-n text|@file] [-c codes] [-t totp] [--save-password]
+  vp get profile <profile> [label|username|email]
   vp list profiles [-p]
-  vp update profile <profile> [name|username|email] [profile flags...] [--append-note] [--clear-*]
-  vp delete profile <profile> [name|username|email]
+  vp update profile <profile> [label|username|email] [profile flags...] [--append-note] [--clear-*]
+  vp delete profile <profile> [label|username|email]
 
 Portability & Store:
   vp export [directory]

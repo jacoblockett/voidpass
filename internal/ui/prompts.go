@@ -32,7 +32,7 @@ type Prompter interface {
 	MasterPassword(prompt string) (string, error)
 	Secret(title, description string) (string, error)
 	RootAction() (string, error)
-	Target(title string) (string, error)
+	Target(title, description string) (string, error)
 	Input(title string, validate func(string) error) (string, error)
 	Confirm(title, description string) (bool, error)
 	Select(title string, options []string) (string, error)
@@ -44,7 +44,7 @@ type Prompter interface {
 
 // ProfilePromptInput holds values gathered interactively for creating or updating a profile.
 type ProfilePromptInput struct {
-	Name          string
+	Label         string
 	Ruleset       string
 	Expires       string
 	Username      string
@@ -153,7 +153,7 @@ func (p *HuhPrompter) RootAction() (string, error) {
 	return action, nil
 }
 
-func (p *HuhPrompter) Target(title string) (string, error) {
+func (p *HuhPrompter) Target(title, description string) (string, error) {
 	if !p.IsInteractive() {
 		return "", fmt.Errorf("missing required profile name")
 	}
@@ -165,6 +165,9 @@ func (p *HuhPrompter) Target(title string) (string, error) {
 			_, err := normalize.Target(s)
 			return err
 		})
+	if description != "" {
+		field = field.Description(description)
+	}
 	if err := runNavForm(huh.NewForm(huh.NewGroup(field)), field, p.canBack); err != nil {
 		return "", err
 	}
@@ -270,8 +273,8 @@ func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptIn
 		if cleared != "" {
 			focusKey = cleared
 			switch cleared {
-			case "name":
-				state.Name = ""
+			case "label":
+				state.Label = ""
 			case "ruleset":
 				state.Ruleset = ""
 			case "expires":
@@ -297,16 +300,21 @@ func (p *HuhPrompter) ProfileEditor(profileLabel string, initial ProfilePromptIn
 		case "save":
 			return state, nil
 
-		case "name":
-			val := state.Name
-			err := p.editInput("What label name would you like to give this profile?", "", &val, nil)
+		case "label":
+			val := state.Label
+			err := p.editInput(
+				"Give this profile an optional label:",
+				"Optional nickname to tell accounts apart, such as Work or Personal. Does not affect passwords.",
+				&val,
+				nil,
+			)
 			if errors.Is(err, ErrBack) {
 				continue
 			}
 			if err != nil {
 				return ProfilePromptInput{}, err
 			}
-			state.Name = strings.TrimSpace(val)
+			state.Label = strings.TrimSpace(val)
 
 		case "ruleset":
 			rsOpts := make([]huh.Option[string], 0, len(rulesetNames)+1)

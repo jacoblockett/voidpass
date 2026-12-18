@@ -15,9 +15,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const shortSavedPasswordWarning = "Not recommended. Stores a password on disk until rotated."
+const (
+	shortSavedPasswordWarning = "Not recommended. Stores a password on disk until rotated."
+	profileTargetExampleDesc  = "e.g. github.com, Steam, Home Wi-Fi"
+)
 
-func (a *App) promptProfileTarget(pos []string, question string) (string, string, error) {
+func (a *App) promptProfileTarget(pos []string, question, description string) (string, string, error) {
 	if len(pos) >= 1 {
 		acct := ""
 		if len(pos) >= 2 {
@@ -25,7 +28,7 @@ func (a *App) promptProfileTarget(pos []string, question string) (string, string
 		}
 		return pos[0], acct, nil
 	}
-	target, err := a.Prompter.Target(question)
+	target, err := a.Prompter.Target(question, description)
 	if err != nil {
 		return "", "", err
 	}
@@ -63,7 +66,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 	fs := pflag.NewFlagSet("create profile", pflag.ContinueOnError)
 
 	var (
-		nameFlag     string
+		labelFlag    string
 		rulesetName  string
 		expiresFlag  string
 		usernameFlag string
@@ -73,7 +76,9 @@ func (a *App) cmdCreateProfile(args []string) error {
 		totpFlag     string
 		savePassword bool
 	)
-	fs.StringVar(&nameFlag, "name", "", "profile label name")
+	fs.StringVar(&labelFlag, "label", "", "optional profile label")
+	fs.StringVar(&labelFlag, "name", "", "optional profile label")
+	_ = fs.MarkHidden("name")
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "rotation interval (e.g. 90d, 3mo)")
 	fs.StringVarP(&usernameFlag, "username", "u", "", "profile username")
@@ -104,7 +109,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 		return err
 	}
 
-	anyFlag := fs.Changed("name") || fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
+	anyFlag := fs.Changed("label") || fs.Changed("name") || fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
 		fs.Changed("email") || fs.Changed("note") || fs.Changed("recovery") ||
 		fs.Changed("totp") || fs.Changed("save-password")
 	interactiveEditor := !anyFlag && a.Prompter.IsInteractive()
@@ -142,7 +147,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawTarget, positionalAcct, err = a.promptProfileTarget(nil, "Which profile would you like to create?")
+			rawTarget, positionalAcct, err = a.promptProfileTarget(nil, "Enter a website, URL, or name for this profile:", profileTargetExampleDesc)
 			if err != nil {
 				return err
 			}
@@ -155,10 +160,10 @@ func (a *App) cmdCreateProfile(args []string) error {
 			step = 1
 
 		case 1:
-			initName := strings.TrimSpace(nameFlag)
+			initLabel := strings.TrimSpace(labelFlag)
 			initUser := strings.TrimSpace(usernameFlag)
 			initEmail := strings.TrimSpace(emailFlag)
-			if positionalAcct != "" && initName == "" && initUser == "" && initEmail == "" {
+			if positionalAcct != "" && initLabel == "" && initUser == "" && initEmail == "" {
 				if strings.Contains(positionalAcct, "@") {
 					initEmail = positionalAcct
 				} else {
@@ -171,7 +176,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 			if interactiveEditor {
 				if !editorInited {
 					editorState = ui.ProfilePromptInput{
-						Name:     initName,
+						Label:    initLabel,
 						Username: initUser,
 						Email:    initEmail,
 					}
@@ -192,7 +197,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 				}
 				editorState = edited
 				boundRuleset = edited.Ruleset
-				payload.Name = edited.Name
+				payload.Name = edited.Label
 				payload.Expires = edited.Expires
 				payload.Username = edited.Username
 				payload.Email = edited.Email
@@ -213,7 +218,7 @@ func (a *App) cmdCreateProfile(args []string) error {
 					}
 					payload.Expires = sp.String()
 				}
-				payload.Name = initName
+				payload.Name = initLabel
 				payload.Username = initUser
 				payload.Email = initEmail
 				if noteFlag != "" {
@@ -308,11 +313,11 @@ func (a *App) cmdGetProfile(args []string) error {
 	fs := pflag.NewFlagSet("get profile", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp get profile <profile> [name|username|email]",
+		"vp get profile <profile> [label|username|email]",
 		"Display stored metadata for a profile.",
 		[]argDoc{
 			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
-			{Name: "name|username|email", Desc: "Optional label, username, or email."},
+			{Name: "label|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {
@@ -352,7 +357,7 @@ func (a *App) cmdGetProfile(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to inspect?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to inspect?", profileTargetExampleDesc)
 			if err != nil {
 				return err
 			}
@@ -414,8 +419,8 @@ func (a *App) cmdUpdateProfile(args []string) error {
 	fs := pflag.NewFlagSet("update profile", pflag.ContinueOnError)
 
 	var (
-		nameFlag           string
-		clearName          bool
+		labelFlag          string
+		clearLabel         bool
 		rulesetName        string
 		expiresFlag        string
 		usernameFlag       string
@@ -435,8 +440,12 @@ func (a *App) cmdUpdateProfile(args []string) error {
 		savePassword       bool
 		clearSavedPassword bool
 	)
-	fs.StringVar(&nameFlag, "name", "", "set profile label name")
-	fs.BoolVar(&clearName, "clear-name", false, "clear stored profile label name")
+	fs.StringVar(&labelFlag, "label", "", "set optional profile label")
+	fs.StringVar(&labelFlag, "name", "", "set optional profile label")
+	_ = fs.MarkHidden("name")
+	fs.BoolVar(&clearLabel, "clear-label", false, "clear stored profile label")
+	fs.BoolVar(&clearLabel, "clear-name", false, "clear stored profile label")
+	_ = fs.MarkHidden("clear-name")
 	fs.StringVarP(&rulesetName, "ruleset", "r", "", "bind named ruleset")
 	fs.StringVarP(&expiresFlag, "expires", "e", "", "set rotation interval")
 	fs.StringVarP(&usernameFlag, "username", "u", "", "set profile username")
@@ -457,11 +466,11 @@ func (a *App) cmdUpdateProfile(args []string) error {
 	fs.BoolVar(&clearSavedPassword, "clear-saved-password", false, "delete saved password and revert to derived generation")
 	a.configureFlagSet(
 		fs,
-		"vp update profile <profile> [name|username|email] [flags]",
+		"vp update profile <profile> [label|username|email] [flags]",
 		"Update fields on an existing profile.",
 		[]argDoc{
 			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
-			{Name: "name|username|email", Desc: "Optional label, username, or email."},
+			{Name: "label|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 
@@ -472,7 +481,7 @@ func (a *App) cmdUpdateProfile(args []string) error {
 	pos := fs.Args()
 	promptedTarget := len(pos) == 0
 
-	anyFlag := fs.Changed("name") || fs.Changed("clear-name") ||
+	anyFlag := fs.Changed("label") || fs.Changed("name") || fs.Changed("clear-label") || fs.Changed("clear-name") ||
 		fs.Changed("ruleset") || fs.Changed("expires") || fs.Changed("username") ||
 		fs.Changed("clear-username") || fs.Changed("email") || fs.Changed("clear-email") ||
 		fs.Changed("note") || fs.Changed("append-note") || fs.Changed("clear-note") ||
@@ -530,7 +539,7 @@ func (a *App) cmdUpdateProfile(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to update?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to update?", profileTargetExampleDesc)
 			if err != nil {
 				return err
 			}
@@ -614,7 +623,7 @@ func (a *App) cmdUpdateProfile(args []string) error {
 			if interactiveEditor {
 				if !editorInited {
 					editorState = ui.ProfilePromptInput{
-						Name:          payload.Name,
+						Label:         payload.Name,
 						Ruleset:       boundRuleset,
 						Expires:       payload.Expires,
 						Username:      payload.Username,
@@ -642,7 +651,7 @@ func (a *App) cmdUpdateProfile(args []string) error {
 				}
 				editorState = edited
 				boundRuleset = edited.Ruleset
-				payload.Name = edited.Name
+				payload.Name = edited.Label
 				payload.Expires = edited.Expires
 				payload.Username = edited.Username
 				payload.Email = edited.Email
@@ -651,11 +660,11 @@ func (a *App) cmdUpdateProfile(args []string) error {
 				payload.RecoveryCodes = edited.RecoveryCodes
 				payload.TOTP = edited.TOTP
 			} else {
-				if clearName {
+				if clearLabel {
 					payload.Name = ""
 				}
-				if fs.Changed("name") {
-					payload.Name = strings.TrimSpace(nameFlag)
+				if fs.Changed("label") || fs.Changed("name") {
+					payload.Name = strings.TrimSpace(labelFlag)
 				}
 
 				if clearRuleset {
@@ -866,11 +875,11 @@ func (a *App) cmdDeleteProfile(args []string) error {
 	fs := pflag.NewFlagSet("delete profile", pflag.ContinueOnError)
 	a.configureFlagSet(
 		fs,
-		"vp delete profile <profile> [name|username|email]",
+		"vp delete profile <profile> [label|username|email]",
 		"Delete one or more local profiles and overwrite their rows with chaff.",
 		[]argDoc{
 			{Name: "profile", Desc: "Profile name, domain, URL, IP address, or localhost."},
-			{Name: "name|username|email", Desc: "Optional label, username, or email."},
+			{Name: "label|username|email", Desc: "Optional label, username, or email."},
 		},
 	)
 	if err := fs.Parse(args); err != nil {
@@ -915,7 +924,7 @@ func (a *App) cmdDeleteProfile(args []string) error {
 		switch step {
 		case 0:
 			a.setBackEnabled(a.backDepth > 0)
-			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to delete?")
+			rawTarget, explicitAccount, err = a.promptProfileTarget(nil, "Which profile would you like to delete?", profileTargetExampleDesc)
 			if err != nil {
 				return err
 			}
@@ -996,7 +1005,7 @@ func (a *App) cmdDeleteProfile(args []string) error {
 				for i, m := range matches {
 					names[i] = formatMatchOption(m, normTarget, multiTarget)
 				}
-				return noticef("multiple profiles exist for %s (%s); specify a name, username, or email on the command line", normTarget, strings.Join(names, ", "))
+				return noticef("multiple profiles exist for %s (%s); specify a label, username, or email on the command line", normTarget, strings.Join(names, ", "))
 			}
 
 			options := make([]string, 0, len(matches))
