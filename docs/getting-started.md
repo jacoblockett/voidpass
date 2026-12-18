@@ -11,21 +11,21 @@ You can also run the extracted `vp` / `vp.exe` binary directly as a portable exe
 ## Stateless vs. Local State
 
 - **Stateless (default):** Running `vp example.com`, `vp "Home Wi-Fi"`, or `vp example.com admin` prompts for your master password with hidden input, derives your password, copies it to the clipboard, and writes zero files to disk.
-- **Local profiles (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save profile data (`create profile` / `update profile`). Adding a label name, note, recovery code, TOTP seed, or expiry never changes an unrotated profile's password.
+- **Local profiles (opt-in):** VoidPass only creates `~/.voidpass/store` when you rotate (`--rotate`), set an expiry (`--expires`), create a ruleset, or save profile data (`create profile` / `update profile`). Adding a label, note, recovery code, TOTP seed, or expiry never changes an unrotated profile's password.
 
 ## Multiple Profiles & Dual Lookup
 
-You can pass an optional case-sensitive `[name|username|email]` after the profile target:
+You can pass an optional case-sensitive `[label|username|email]` after the profile target:
 
 ```bash
 vp zoom.us studio1
 vp zoom.us studio2@example.com
 ```
 
-- For stored profiles, the second argument matches against a profile's label name, username, or email. In pure stateless mode (no stored profile), pass your username or email directly.
+- For stored profiles, the second argument matches against a profile's label, username, or email. In pure stateless mode (no stored profile), pass your username or email directly.
 - Username and email are mixed case-sensitively into password derivation, so `studio1`, `studio2`, and `Studio1` all produce different passwords even in pure stateless mode.
-- Label `name` (`--name`) is a display and lookup label only and never enters password derivation.
-- If a stored profile has both a web address and a label name (for example, `bank.example.com` with `--name "Bank Personal"`), you can query, rotate, update, or delete it by either `vp bank.example.com` or `vp "Bank Personal"`. Both resolve to the exact same row and derive the exact same password.
+- Profile `label` (`--label`) is a display and lookup label only and never enters password derivation.
+- If a stored profile has both a web address and a label (for example, `bank.example.com` with `--label "Bank Personal"`), you can query, rotate, update, or delete it by either `vp bank.example.com` or `vp "Bank Personal"`. Both resolve to the exact same row and derive the exact same password.
 - If you look up a profile without specifying a secondary identifier, VoidPass only asks which profile to use when needed.
 - If you update anything that can affect password generation (username, email, or bound ruleset), VoidPass warns you first and lets you either save the current password to the profile, continue (copying the previous password to your clipboard immediately), or cancel.
 

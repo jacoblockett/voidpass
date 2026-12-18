@@ -31,7 +31,7 @@
     "cli-architecture": {
       "id": "cli-architecture",
       "title": "CLI Command \u0026 Interactive UX Architecture",
-      "body": "Implemented in cmd/vp/main.go, internal/cli/{app,commands_derive,commands_master,commands_profile,commands_ruleset,commands_transfer,commands_generate,helpers}.go, internal/ui/{nav,picker,prompts,profile_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals. Terminology uses 'profile' everywhere (vp create/get/list/update/delete profile, vp update master, Manage profiles). First arg \u003cprofile\u003e accepts URLs/hosts, plain names, or encrypted profile Name (dual lookup derives/updates/rotates under encrypted EnvelopePayload.Target). vp list profiles (alias ls) requires master password, decrypts profiles in memory, offers huh / filtering in interactive mode (Enter copies password), and prints lines when non-interactive. vp update master warns about seed reroll + disk password preservation, verifies current password decrypts \u003e0 profiles, confirms new master password twice, saves derived passwords, and rekeys store with fresh global_salt. vp import clarifies prompt asks for VoidPass master password to encrypt imported profiles.",
+      "body": "Implemented in cmd/vp/main.go, internal/cli/{app,commands_derive,commands_master,commands_profile,commands_ruleset,commands_transfer,commands_generate,helpers}.go, internal/ui/{nav,picker,prompts,profile_editor,ruleset_editor}.go. All interactive text inputs validate inline as refusals. Terminology uses 'profile' everywhere (vp create/get/list/update/delete profile, vp update master, Manage profiles) and 'Label' (envelope Name field nm) for the optional display/lookup label. First arg \u003cprofile\u003e accepts URLs/hosts, plain names, or encrypted profile Label (dual lookup derives/updates/rotates under encrypted EnvelopePayload.Target). Interactive create profile target prompt asks 'Enter a website, URL, or name for this profile:' with description 'e.g. github.com, Steam, Home Wi-Fi' (no input placeholder), and the Label editor asks 'Give this profile an optional label:' with description 'Optional nickname to tell accounts apart, such as Work or Personal. Does not affect passwords.' (no input placeholder). vp list profiles (alias ls) requires master password, decrypts profiles in memory, offers huh / filtering in interactive mode (Enter copies password), and prints lines when non-interactive. vp update master warns about seed reroll + disk password preservation, verifies current password decrypts \u003e0 profiles, confirms new master password twice, saves derived passwords, and rekeys store with fresh global_salt. vp import clarifies prompt asks for VoidPass master password to encrypt imported profiles.",
       "keywords": [
         "account",
         "aligned-output",
@@ -48,6 +48,7 @@
         "huh",
         "info",
         "interactive",
+        "label",
         "live-sentence",
         "multi-select",
         "no-em-dash",
@@ -72,7 +73,7 @@
         "internal/cli/app.go",
         "internal/ui/prompts.go"
       ],
-      "updated_at": "2026-11-28T06:15:44Z"
+      "updated_at": "2026-12-18T03:38:05Z"
     },
     "crypto-hierarchy": {
       "id": "crypto-hierarchy",
@@ -327,13 +328,14 @@
     "site-data-management": {
       "id": "site-data-management",
       "title": "Profile Data Management Commands \u0026 Flags",
-      "body": "Subcommands: vp create/get/list/update/delete profile \u003cprofile\u003e [name|username|email] (aliases ls, rm; master password always prompted masked) and vp update master. Flags: --name (display/lookup label only, never seeded), -r/--ruleset, -e/--expires, -u/--username (seeded), -m/--email (seeded), -n/--note (@file), -c/--recovery, -t/--totp, --save-password. Profiles do not require extra --name/--username/--email when the target itself identifies them. Update-only cleanup flags: --clear-name, --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. Changing username, email, or bound ruleset triggers SeedChangeChoice. Delete profile uses MultiSelect when multiple profiles match.",
+      "body": "Subcommands: vp create/get/list/update/delete profile \u003cprofile\u003e [label|username|email] (aliases ls, rm; master password always prompted masked) and vp update master. Flags: --label (display/lookup label only, never seeded; --name kept as hidden alias), -r/--ruleset, -e/--expires, -u/--username (seeded), -m/--email (seeded), -n/--note (@file), -c/--recovery, -t/--totp, --save-password. Profiles do not require extra --label/--username/--email when the target itself identifies them. Update-only cleanup flags: --clear-label (--clear-name hidden alias), --append-note, --clear-note, --add-recovery, --clear-recovery, --clear-username, --clear-email, --clear-totp, --clear-ruleset, --clear-expires, --clear-saved-password. Changing username, email, or bound ruleset triggers SeedChangeChoice. Delete profile uses MultiSelect when multiple profiles match.",
       "keywords": [
         "account",
         "chaff",
         "delete",
         "email",
         "flags",
+        "label",
         "name",
         "non-destructive",
         "notes",
@@ -348,7 +350,7 @@
       "refs": [
         "docs/commands.md"
       ],
-      "updated_at": "2026-11-28T06:15:44Z"
+      "updated_at": "2026-12-18T03:38:04Z"
     },
     "storage-obfuscation": {
       "id": "storage-obfuscation",

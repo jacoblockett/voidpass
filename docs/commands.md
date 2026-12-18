@@ -7,12 +7,12 @@ Master passwords are always requested via a masked prompt (or piped via `stdin`)
 ## Password, TOTP & Field Lookup
 
 ```text
-vp <profile> [name|username|email] [flags]
+vp <profile> [label|username|email] [flags]
 ```
 
-`<profile>` can be a web address (domain, URL, IP, or `localhost`), a plain profile name (such as `Steam` or `"Home Wi-Fi"`), or the encrypted label name (`--name`) of a stored profile.
+`<profile>` can be a web address (domain, URL, IP, or `localhost`), a plain profile name (such as `Steam` or `"Home Wi-Fi"`), or the encrypted label (`--label`) of a stored profile.
 
-Automatically applies any bound ruleset, rotation salt, saved legacy password, and expiration check stored for `<profile>` (and optional case-sensitive `[name|username|email]`). Copies the result to the clipboard by default.
+Automatically applies any bound ruleset, rotation salt, saved legacy password, and expiration check stored for `<profile>` (and optional case-sensitive `[label|username|email]`). Copies the result to the clipboard by default.
 
 | Flag | Short | Description |
 | --- | --- | --- |
@@ -75,31 +75,31 @@ vp delete ruleset <name> [--force]     # alias: rm
 
 ```text
 vp create profile <profile> [username|email] [flags]
-vp get profile <profile> [name|username|email]
+vp get profile <profile> [label|username|email]
 vp list profiles [-p]                                # alias: ls
-vp update profile <profile> [name|username|email] [flags]
-vp delete profile <profile> [name|username|email]     # alias: rm
+vp update profile <profile> [label|username|email] [flags]
+vp delete profile <profile> [label|username|email]     # alias: rm
 ```
 
 `vp list profiles` prompts for your master password and decrypts stored profiles in memory. In interactive terminals, start typing to filter and press `Enter` to copy the selected profile's password (add `-p` to also print it). When piped or non-interactive, it prints each profile on its own line.
 
 | Flag | Short | Description |
 | --- | --- | --- |
-| `--name <label>` | | Display and lookup label for the profile (never affects password generation). |
+| `--label <text>` | | Optional display and lookup label for the profile (never affects password generation). |
 | `--ruleset <name>` | `-r` | Bind a named ruleset to the profile. |
 | `--expires <duration>` | `-e` | Set rotation interval (`14d`, `6w`, `2mo`, `1y`). |
 | `--username <text>` | `-u` | Store account username (seeded into password derivation). |
 | `--email <text>` | `-m` | Store account email address (seeded into password derivation). |
 | `--note <text>` | `-n` | Store or replace note (use `@path/to/file` to read from a file). |
 | `--recovery <codes>` | `-c` | Store 2FA recovery codes (comma-separated or repeatable). |
-| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <profile> [name|username|email] -t`). |
+| `--totp <secret>` | `-t` | Store a Base32 TOTP secret or `otpauth://` URI (queried with `vp <profile> [label|username|email] -t`). |
 | `--save-password` | | Save an existing password for this profile (warns and prompts with masked input). Returned instead of deriving until rotated. |
 
 Extra flags on `update profile`:
 
 - `--append-note <text>` / `--clear-note`
 - `--add-recovery <codes>` / `--clear-recovery`
-- `--clear-name` / `--clear-username` / `--clear-email` / `--clear-totp`
+- `--clear-label` / `--clear-username` / `--clear-email` / `--clear-totp`
 - `--clear-ruleset` / `--clear-expires` / `--clear-saved-password`
 
 If `update profile` changes anything that can affect password generation (username, email, or bound ruleset), VoidPass prompts you to save the current password, continue (copying the previous password to your clipboard immediately), or cancel.
