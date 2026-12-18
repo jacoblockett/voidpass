@@ -2,11 +2,19 @@ package ruleset
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+)
+
+var (
+	// ErrCharsetRequired indicates no charset was provided and no at-least constraint defines allowed characters.
+	ErrCharsetRequired = errors.New("charset is required when no at-least constraint specifies characters")
+	// ErrLengthRequired indicates no length was provided and no at-least constraint establishes a minimum length.
+	ErrLengthRequired = errors.New("length is required when no at-least constraint is set")
 )
 
 type presetEntry struct {
@@ -124,6 +132,169 @@ func CheckSatisfiable(r Ruleset) error {
 	}
 	_, err := GenerateDeterministic(r, []byte("voidpass:satisfiability-check"), nil)
 	return err
+}
+
+func forbiddenRuneSet(amcs, scms []IterationConstraint) map[rune]bool {
+	forbidden := make(map[rune]bool)
+	for _, c := range amcs {
+		if c.Iterations == 0 {
+			for _, r := range c.Charset {
+				forbidden[r] = true
+			}
+		}
+	}
+	for _, c := range scms {
+		if c.Iterations == 0 {
+			for _, r := range c.Charset {
+				forbidden[r] = true
+			}
+		}
+	}
+	return forbidden
+}
+
+// InferMinimalCharset returns the minimal deduplicated character set required
+// by positive at-least constraints, excluding runes banned by at-most 0 or
+// same-char-max 0 constraints. Returns ErrCharsetRequired when no positive
+// at-least constraint provides characters.
+func InferMinimalCharset(alcs, amcs, scms []IterationConstraint) (string, error) {
+	hasPositiveALC := false
+	for _, alc := range alcs {
+		if alc.Iterations > 0 && len(DedupeString(alc.Charset)) > 0 {
+			hasPositiveALC = true
+			break
+		}
+	}
+	if !hasPositiveALC {
+		return "", ErrCharsetRequired
+	}
+
+	forbidden := forbiddenRuneSet(amcs, scms)
+	seen := make(map[rune]bool)
+	var b strings.Builder
+	for _, alc := range alcs {
+		if alc.Iterations <= 0 {
+			continue
+		}
+		for _, r := range alc.Charset {
+			if forbidden[r] || seen[r] {
+				continue
+			}
+			seen[r] = true
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "", fmt.Errorf("generation is impossible because the given constraints conflict with each other")
+	}
+	return b.String(), nil
+}
+
+// InferMinimalDefaults fills missing Charset and/or Length fields on r with the
+// minimal satisfiable values implied by r's at-least constraints, and validates
+// that the resulting ruleset is satisfiable.
+func InferMinimalDefaults(r Ruleset) (Ruleset, error) {
+	explicitCharset := strings.TrimSpace(r.Charset) != ""
+	explicitLength := r.Length > 0
+
+	if !explicitCharset {
+		cs, err := InferMinimalCharset(r.AtLeastConstraints, r.AtMostConstraints, r.SameCharMaxConstraints)
+		if err != nil {
+			return Ruleset{}, err
+		}
+		r.Charset = cs
+	} else {
+		r.Charset = DedupeString(r.Charset)
+	}
+
+	forbidden := forbiddenRuneSet(r.AtMostConstraints, r.SameCharMaxConstraints)
+	active := make(map[rune]bool, len(r.Charset))
+	for _, char := range r.Charset {
+		if !forbidden[char] {
+			active[char] = true
+		}
+	}
+	if len(active) == 0 {
+		return Ruleset{}, fmt.Errorf("generation is impossible because the given constraints conflict with each other")
+	}
+
+	var posALCs []IterationConstraint
+	for _, alc := range r.AtLeastConstraints {
+		if alc.Iterations <= 0 {
+			continue
+		}
+		overlap := false
+		for _, char := range alc.Charset {
+			if active[char] {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			return Ruleset{}, fmt.Errorf("charset %q cannot satisfy at-least %d of %s", DisplayCharset(r.Charset), alc.Iterations, DisplayCharset(alc.Charset))
+		}
+		posALCs = append(posALCs, alc)
+	}
+
+	minL, maxL := 0, 0
+	if len(posALCs) > 0 {
+		disjoint := true
+		seenInALCs := make(map[rune]bool)
+		for _, alc := range posALCs {
+			if alc.Iterations > minL {
+				minL = alc.Iterations
+			}
+			maxL += alc.Iterations
+			alcSeen := make(map[rune]bool)
+			for _, char := range alc.Charset {
+				if !active[char] || alcSeen[char] {
+					continue
+				}
+				alcSeen[char] = true
+				if seenInALCs[char] {
+					disjoint = false
+				}
+				seenInALCs[char] = true
+			}
+		}
+		if disjoint {
+			minL = maxL
+		}
+	}
+
+	if !explicitLength {
+		if len(posALCs) == 0 {
+			return Ruleset{}, ErrLengthRequired
+		}
+		for l := minL; l <= maxL; l++ {
+			cand := r
+			cand.Length = l
+			if err := CheckSatisfiable(cand); err == nil {
+				return cand, nil
+			}
+		}
+		cand := r
+		cand.Length = maxL
+		return Ruleset{}, CheckSatisfiable(cand)
+	}
+
+	if err := CheckSatisfiable(r); err != nil {
+		if len(posALCs) > 0 && r.Length < maxL {
+			start := minL
+			if r.Length+1 > start {
+				start = r.Length + 1
+			}
+			for l := start; l <= maxL; l++ {
+				cand := r
+				cand.Length = l
+				if CheckSatisfiable(cand) == nil {
+					return Ruleset{}, fmt.Errorf("length %d is too short; minimum length for these constraints is %d", r.Length, l)
+				}
+			}
+		}
+		return Ruleset{}, err
+	}
+	return r, nil
 }
 
 // CanonicalString returns a stable, order-independent canonical representation

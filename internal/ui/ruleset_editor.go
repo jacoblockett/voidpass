@@ -83,6 +83,52 @@ func constraintsToRuleset(length int, charset string, list []rulesetConstraint) 
 	return r
 }
 
+func resolveRulesetForSave(length int, charset string, list []rulesetConstraint) (ruleset.Ruleset, string, error) {
+	effectiveCharset := strings.TrimSpace(charset)
+	if effectiveCharset == "" {
+		var concreteALCs, concreteAMCs, concreteSCMs []ruleset.IterationConstraint
+		for _, c := range list {
+			if c.useAllowed {
+				continue
+			}
+			ic := ruleset.IterationConstraint{
+				Type:       c.kind,
+				Iterations: c.iterations,
+				Charset:    ruleset.DedupeString(c.charset),
+			}
+			switch c.kind {
+			case "ALC":
+				concreteALCs = append(concreteALCs, ic)
+			case "AMC":
+				concreteAMCs = append(concreteAMCs, ic)
+			case "SCM":
+				concreteSCMs = append(concreteSCMs, ic)
+			}
+		}
+		inferredCS, err := ruleset.InferMinimalCharset(concreteALCs, concreteAMCs, concreteSCMs)
+		if errors.Is(err, ruleset.ErrCharsetRequired) {
+			return ruleset.Ruleset{}, "charset", errors.New("Choose a character set before saving.")
+		}
+		if err != nil {
+			return ruleset.Ruleset{}, "", err
+		}
+		effectiveCharset = inferredCS
+	}
+
+	built := constraintsToRuleset(length, effectiveCharset, list)
+	resolved, err := ruleset.InferMinimalDefaults(built)
+	if errors.Is(err, ruleset.ErrCharsetRequired) {
+		return ruleset.Ruleset{}, "charset", errors.New("Choose a character set before saving.")
+	}
+	if errors.Is(err, ruleset.ErrLengthRequired) {
+		return ruleset.Ruleset{}, "length", errors.New("Set a password length before saving.")
+	}
+	if err != nil {
+		return ruleset.Ruleset{}, "", err
+	}
+	return resolved, "", nil
+}
+
 func buildRulesetTopItems(length int, charset string, constraints []rulesetConstraint) []menuItem {
 	lenHint := ""
 	if length > 0 {
@@ -153,22 +199,15 @@ func (p *HuhPrompter) RulesetBuilder(name string, initial *ruleset.Ruleset) (rul
 		focusKey = selected
 		switch selected {
 		case "save":
-			if length < 1 {
-				errMsg = "Set a password length before saving."
-				focusKey = "length"
-				continue
-			}
-			if strings.TrimSpace(charset) == "" {
-				errMsg = "Choose a character set before saving."
-				focusKey = "charset"
-				continue
-			}
-			built := constraintsToRuleset(length, charset, constraints)
-			if err := ruleset.CheckSatisfiable(built); err != nil {
+			resolved, errFocus, err := resolveRulesetForSave(length, charset, constraints)
+			if err != nil {
 				errMsg = err.Error()
+				if errFocus != "" {
+					focusKey = errFocus
+				}
 				continue
 			}
-			return built, nil
+			return resolved, nil
 
 		case "length":
 			val := ""
